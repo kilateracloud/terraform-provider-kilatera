@@ -32,7 +32,7 @@ make fmt lint docs
 make test
 ```
 
-`make test` starts servers in containers and removes them afterwards. To run one part, use `make test-provider`, `make test-postgres` or `make test-rootless`. The rootless part installs Docker's packages in an Ubuntu container, so it needs the internet.
+`make test` starts servers in containers and removes them afterwards. To run one part, use `make test-<part>`: `provider`, `postgres`, `rootless`, `rootless-stack` or `rootless-postgres`. The rootless parts install Docker's packages in an Ubuntu container, so they need the internet.
 
 `docs/` is written by `make docs`, from the descriptions in the code and from `examples/`. Never edit it by hand.
 

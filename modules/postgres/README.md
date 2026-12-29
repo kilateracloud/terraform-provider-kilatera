@@ -20,7 +20,7 @@ module "postgres" {
 
 ## First time on a server
 
-The server needs Docker as root with the Compose plugin. Rootless Docker is not tested.
+The server needs Docker with the Compose plugin, as root or [rootless](#rootless-docker).
 
 1. Put `rclone.conf` on the server ([Offsite copies](#offsite-copies)). The plan stops without it.
 2. Apply. It makes the folders and passwords, then starts everything and waits until it is healthy.
@@ -38,6 +38,24 @@ On the server, in `/mnt/postgres`: `data`, `backups`, `secrets`, and the Compose
 - **A change to Postgres restarts it.** All databases are away for a few seconds.
 - **Version 18** keeps its data in another folder and needs a migration, so the module refuses it.
 
+## Rootless Docker
+
+```hcl
+resource "kilatera_docker_rootless" "apps" {
+  user = "apps"
+}
+
+module "postgres" {
+  # source and databases as above
+  rootless = kilatera_docker_rootless.apps
+}
+```
+
+- Choose it **before the first apply**. The files of one kind of daemon do not fit the other: to move, start in an empty `directory` and [restore](#restore) a dump.
+- With offsite copies, make the user first: `terraform apply -target=kilatera_docker_rootless.apps`. Then the owner of `rclone.conf` is `subuid_start + 69` and `subgid_start + 69` of that resource, instead of `70:70`. The plan names it when it is wrong.
+- Every `docker` command on this page needs the daemon's address first, as root: `export DOCKER_HOST=unix:///run/user/$(id -u apps)/docker.sock`.
+- An application joins the networks only when it runs on the same daemon.
+
 ## Connecting an application
 
 The application joins the network `db-postgres-<database>` and uses `postgres://<owner>:<password>@db-postgres:5432/<database>`. The password is in `/mnt/postgres/secrets/databases/<database>`. No port is published, and the superuser works only inside the container: `docker exec -it db-postgres psql -U postgres`.
@@ -48,7 +66,7 @@ Make a private bucket first, with rules that keep a copy longer than the server 
 
 1. In the Cloudflare dashboard, make an R2 API token with **Object Read & Write** for that bucket only.
 2. On your own computer, make two random passwords, keep both in your password manager, and run each through `rclone obscure -`.
-3. Write `/mnt/postgres/secrets/rclone.conf` on the server, owner `70:70`, mode `0400`. Make the folder first with `install -d -m 0711 /mnt/postgres /mnt/postgres/secrets`:
+3. Write `/mnt/postgres/secrets/rclone.conf` on the server, owner `70:70` (another one for [rootless Docker](#rootless-docker)), mode `0400`. Make the folder first with `install -d -m 0711 /mnt/postgres /mnt/postgres/secrets`:
 
 ```ini
 [r2]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: run.sh [provider|postgres|rootless]. Runs the tests on a server in a container, over a real SSH connection.
+# Usage: run.sh [provider|postgres|rootless|rootless-stack|rootless-postgres]. Runs the tests on a server in a container, over a real SSH connection.
 # shellcheck disable=SC2016
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,7 +9,8 @@ name="terraform-provider-kilatera-test-${part}"
 dir="$(mktemp -d)"
 trap 'docker rm -fv "${name}" > /dev/null 2>&1 || true; docker image rm "${name}:local" > /dev/null 2>&1 || true; rm -rf "${dir}"' EXIT
 
-on() { docker exec -i "${name}" sh -euc "$@"; }
+docker_host=
+on() { docker exec -i -e DOCKER_HOST="${docker_host}" "${name}" sh -euc "$@"; }
 check() {
   echo "check: $1"
   shift
@@ -21,12 +22,21 @@ old='postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94
 rclone="$(grep -oE 'rclone/rclone:[^"]+@sha256:[a-f0-9]+' modules/postgres/variables.tf)"
 
 ssh-keygen -q -t ed25519 -N '' -f "${dir}/key"
-if [ "${part}" = rootless ]; then
-  docker build -q -t "${name}:local" - > /dev/null <<'D'
+if [[ "${part}" = rootless* ]]; then
+  # Only the part rootless tests the installation; the others start with the packages.
+  packages=true
+  [ "${part}" != rootless ] || packages=false
+  docker build -q -t "${name}:local" --build-arg "packages=${packages}" - > /dev/null <<'D'
 FROM ubuntu:26.04
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus kmod openssh-server sudo > /dev/null; \
   rm -f /usr/sbin/policy-rc.d; useradd -m ops; useradd -m -G sudo boss; useradd -m helper; mkdir -p -m 0700 /root/.ssh /home/ops/.ssh; chown ops /home/ops/.ssh; \
   echo 'ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ops; echo 'helper ALL=(ALL) NOPASSWD: /bin/ls' > /etc/sudoers.d/helper
+ARG packages
+RUN ! "${packages}" || { set -e; apt-get install -y -q --no-install-recommends ca-certificates curl > /dev/null; \
+  curl -fsSL --create-dirs -o /etc/apt/keyrings/docker.asc https://download.docker.com/linux/ubuntu/gpg; . /etc/os-release; \
+  printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: %s\nComponents: stable\nSigned-By: /etc/apt/keyrings/docker.asc\n' "${VERSION_CODENAME}" > /etc/apt/sources.list.d/docker.sources; \
+  apt-get update -q; apt-get install -y -q --no-install-recommends docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras uidmap dbus-user-session slirp4netns iproute2 iptables > /dev/null; \
+  systemctl disable docker.service docker.socket containerd.service; }
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 D
@@ -34,7 +44,7 @@ D
   for _ in $(seq 30); do on 'systemctl is-system-running 2> /dev/null | grep -qE "running|degraded"' && break; sleep 1; done
   # The kernel of the container host has nf_tables, but the container lacks the file that says so.
   on 'd="/lib/modules/$(uname -r)"; mkdir -p "$d"; echo kernel/net/netfilter/nf_tables.ko > "$d/modules.builtin"; touch "$d/modules.order"; depmod 2> /dev/null'
-  on 'cat > /home/ops/.ssh/authorized_keys; chown ops /home/ops/.ssh/authorized_keys; systemctl start ssh.service' < "${dir}/key.pub"
+  on 'cat > /home/ops/.ssh/authorized_keys; cp /home/ops/.ssh/authorized_keys /root/.ssh/; chown ops /home/ops/.ssh/authorized_keys; systemctl start ssh.service' < "${dir}/key.pub"
 else
   docker build -q -t "${name}:local" - > /dev/null <<'D'
 FROM docker:29-dind
@@ -67,21 +77,28 @@ export PATH="${dir}/bin:${PATH}"
 acceptance() {
   TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v terraform)" KILATERA_TEST_CONTAINER="${name}" KILATERA_TEST_IMAGE="${image%@*}" go test ./... -count=1 -timeout 20m "$@"
 }
-if [ "${part}" = rootless ]; then
-  echo "== rootless"
+if [ "${part}" = rootless ] || [ "${part}" = rootless-stack ]; then
+  echo "== ${part}"
+  test=TestAccDockerRootless
+  [ "${part}" = rootless ] || test=TestAccDockerRootlessStack
   docker image inspect "${image}" > /dev/null 2>&1 || docker pull -q "${image}" > /dev/null
-  KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run TestAccDockerRootless
+  KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run "^${test}\$"
   exit
 fi
 
-for _ in $(seq 30); do on 'docker info > /dev/null 2>&1' && break; sleep 1; done
 # Kept on this computer, so only the first run downloads them.
-for i in "${old}" "${image}" "${rclone}"; do
-  docker image inspect "${i}" > /dev/null 2>&1 || docker pull -q "${i}" > /dev/null
-  docker save "${i}" | on 'docker load -q > /dev/null; docker tag "$0" "$1"' "${i##*@}" "${i%@*}"
-done
+load_images() {
+  for i in "${old}" "${image}" "${rclone}"; do
+    docker image inspect "${i}" > /dev/null 2>&1 || docker pull -q "${i}" > /dev/null
+    docker save "${i}" | on 'docker load -q > /dev/null; docker tag "$0" "$1"' "${i##*@}" "${i%@*}"
+  done
+}
+if [ "${part}" != rootless-postgres ]; then
+  for _ in $(seq 30); do on 'docker info > /dev/null 2>&1' && break; sleep 1; done
+  load_images
+fi
 
-if [ "${part}" != postgres ]; then
+if [ "${part}" = provider ] || [ "${part}" = all ]; then
   echo "== provider"
   acceptance -skip TestAccDockerRootless
 fi
@@ -92,9 +109,12 @@ platform="$(go env GOOS)_$(go env GOARCH)"
 go build -ldflags '-X main.version=0.1.0' -o "${dir}/mirror/registry.terraform.io/nandahadymulya/kilatera/0.1.0/${platform}/terraform-provider-kilatera_v0.1.0" .
 printf 'provider_installation {\n  filesystem_mirror {\n    path = "%s/mirror"\n  }\n}\n' "${dir}" > "${dir}/terraformrc"
 export TF_CLI_CONFIG_FILE="${dir}/terraformrc" TF_DATA_DIR="${dir}/data" TF_IN_AUTOMATION=1
-tf() { local c="$1"; shift; terraform -chdir=tests/postgres "$c" -no-color -input=false "$@"; }
-# The provider is built anew, so the checksum of the last run does not fit.
-rm -f tests/postgres/.terraform.lock.hcl
+# A copy, because two parts at once would share the lock file.
+mkdir "${dir}/tests"
+cp -R modules "${dir}/"
+cp -R tests/postgres "${dir}/tests/"
+rm -f "${dir}/tests/postgres/.terraform.lock.hcl"
+tf() { local c="$1"; shift; terraform -chdir="${dir}/tests/postgres" "$c" -no-color -input=false "$@"; }
 tf init > "${dir}/out" 2>&1 || { cat "${dir}/out" >&2; exit 1; }
 
 state=(-state="${dir}/terraform.tfstate")
@@ -112,13 +132,22 @@ sql() {
 }
 sql_refused() { local out; if out="$(sql "$@")"; then echo "it was accepted" >&2; return 1; fi; grep -qE "$5" <<< "${out}" || { echo "${out}" >&2; return 1; }; }
 
+owner=70:70
+if [ "${part}" = rootless-postgres ]; then
+  export TF_VAR_rootless=true
+  ok -target=kilatera_docker_rootless.apps
+  docker_host="$(on 'echo "unix:///run/user/$(id -u apps)/docker.sock"')"
+  owner="$(on 'echo "$(($(sed -n "s/^apps:\([0-9]*\):.*/\1/p" /etc/subuid) + 69)):$(($(sed -n "s/^apps:\([0-9]*\):.*/\1/p" /etc/subgid) + 69))"')"
+  load_images
+fi
+
 refuses "another major version" "17.x-alpine tag" -var "image=${image/17./18.}"
 refuses "one owner for two databases" "Every database needs its own owner" -var 'databases={a_db={owner="x"},b_db={owner="x"}}'
 refuses "to start without the offsite settings" "Put rclone.conf in /mnt/postgres/secrets"
 check "nothing was made" on '! test -e /mnt/postgres'
 
 # A crypt remote over a folder of the offsite container stands in for R2.
-on 'mkdir -p /mnt/postgres/secrets; p="$(docker run --rm "$0" obscure testpassword)"; printf "[backup]\ntype = crypt\nremote = /tmp/remote\npassword = %s\n" "$p" > /mnt/postgres/secrets/rclone.conf; chown 70:70 /mnt/postgres/secrets/rclone.conf; chmod 0400 /mnt/postgres/secrets/rclone.conf' "${rclone%@*}"
+on 'mkdir -p /mnt/postgres/secrets; p="$(docker run --rm "$0" obscure testpassword)"; printf "[backup]\ntype = crypt\nremote = /tmp/remote\npassword = %s\n" "$p" > /mnt/postgres/secrets/rclone.conf; chown "$1" /mnt/postgres/secrets/rclone.conf; chmod 0400 /mnt/postgres/secrets/rclone.conf' "${rclone%@*}" "${owner}"
 
 ok -var "image=${old}"
 check "all three containers are healthy" on 'test "$(docker ps --filter health=healthy -q | wc -l)" = 3'
@@ -161,5 +190,5 @@ check "and then nothing changes" unchanged "${three[@]}" -var rotation=2
 check "no password is in the output or the state" bash -c 'for f in backup.password databases/a_db databases/c_db; do ! grep -qF "$(docker exec "$1" cat "/mnt/postgres/secrets/$f")" "$2" "$3" || exit 1; done' _ "${name}" "${dir}/all" "${dir}/terraform.tfstate"
 check "it stops within 30 seconds, without being killed" on 'cd /mnt/postgres && timeout 30 docker compose stop 2> /dev/null && ! docker ps -a --format "{{.Status}}" | grep -q "(137)"'
 tf destroy -auto-approve "${state[@]}" "${three[@]}" > "${dir}/out" 2>&1 || { cat "${dir}/out" >&2; exit 1; }
-check "a destroy keeps the data and the dumps" on 'test -f /mnt/postgres/data/pgdata/PG_VERSION && ls /mnt/postgres/backups/a_db-*.dump > /dev/null && test -z "$(docker ps -aq)"'
+check "a destroy keeps the data and the dumps" on 'test -f /mnt/postgres/data/pgdata/PG_VERSION && ls /mnt/postgres/backups/a_db-*.dump > /dev/null && test -z "$(docker ps -aq 2> /dev/null)"'
 echo "all checks passed"

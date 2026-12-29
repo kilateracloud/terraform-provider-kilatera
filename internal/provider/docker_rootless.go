@@ -34,6 +34,8 @@ type dockerRootlessModel struct {
 	DisableRootful types.Bool   `tfsdk:"disable_rootful"`
 	UID            types.Int64  `tfsdk:"uid"`
 	DockerHost     types.String `tfsdk:"docker_host"`
+	SubuidStart    types.Int64  `tfsdk:"subuid_start"`
+	SubgidStart    types.Int64  `tfsdk:"subgid_start"`
 	Running        types.Bool   `tfsdk:"running"`
 }
 
@@ -75,6 +77,14 @@ func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Computed: true, Description: "Address of the daemon on the server, for DOCKER_HOST.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
+			"subuid_start": schema.Int64Attribute{
+				Computed: true, Description: "First number of the user's range in /etc/subuid. User n of a container, from 1 up, is subuid_start + n - 1 on the server; root of a container is the user itself.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
+			"subgid_start": schema.Int64Attribute{
+				Computed: true, Description: "The same for groups, from /etc/subgid.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
 			"running": schema.BoolAttribute{Computed: true, Description: "Whether the daemon answers and starts at boot. When it is false, the next apply repairs it."},
 		},
 	}
@@ -104,30 +114,34 @@ func (r *dockerRootlessResource) read(ctx context.Context, m *dockerRootlessMode
 	out, err := r.remote.run(ctx, "", `[ "$(id -u)" = 0 ] || { echo "This needs root: log in as root, or set sudo = true in the provider." >&2; exit 1; }
 uid=$(id -u "$1" 2> /dev/null) || exit 44
 home=$(getent passwd "$1" | cut -d: -f6)
-[ -f "$home/.config/systemd/user/docker.service" ] || exit 44
 running=false
 if [ -e "/var/lib/systemd/linger/$1" ] && [ -e "$home/.config/systemd/user/default.target.wants/docker.service" ] &&
   docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; then running=true; fi
 rootful=false
 ! systemctl is-active -q docker.service docker.socket || rootful=true
 limit() { v=$(sed -n "s/^$1=//p" "/etc/systemd/system/user-$uid.slice.d/kilatera.conf" 2> /dev/null || true); echo "${v:-infinity}"; }
-echo "$uid" "$running" "$rootful" "$(limit MemoryMax)" "$(limit MemorySwapMax)"`, m.User.ValueString())
+start() { v=$(grep -m 1 "^$2:" "$1" | cut -d: -f2); echo "${v:-0}"; }
+echo "$uid" "$(start /etc/subuid "$1")" "$(start /etc/subgid "$1")" "$running" "$rootful" "$(limit MemoryMax)" "$(limit MemorySwapMax)"`, m.User.ValueString())
 	if err != nil {
 		return err
 	}
 	f := strings.Fields(out)
-	if len(f) != 5 {
+	if len(f) != 7 {
 		return fmt.Errorf("unexpected answer: %q", out)
 	}
-	uid, err := strconv.ParseInt(f[0], 10, 64)
-	if err != nil {
-		return err
+	var numbers [3]int64
+	for i := range numbers {
+		if numbers[i], err = strconv.ParseInt(f[i], 10, 64); err != nil || numbers[i] == 0 {
+			return fmt.Errorf("no user number, or no range in /etc/subuid or /etc/subgid: %q", out)
+		}
 	}
+	uid := numbers[0]
+	m.SubuidStart, m.SubgidStart = types.Int64Value(numbers[1]), types.Int64Value(numbers[2])
 	m.UID, m.DockerHost = types.Int64Value(uid), types.StringValue(fmt.Sprintf("unix:///run/user/%d/docker.sock", uid))
-	m.Running = types.BoolValue(f[1] == "true")
+	m.Running = types.BoolValue(f[3] == "true")
 	// False means "leave it alone", so only a true can be out of date.
-	m.DisableRootful = types.BoolValue(m.DisableRootful.ValueBool() && f[2] == "false")
-	m.MemoryMax, m.MemorySwapMax = types.StringValue(f[3]), types.StringValue(f[4])
+	m.DisableRootful = types.BoolValue(m.DisableRootful.ValueBool() && f[4] == "false")
+	m.MemoryMax, m.MemorySwapMax = types.StringValue(f[5]), types.StringValue(f[6])
 	return nil
 }
 

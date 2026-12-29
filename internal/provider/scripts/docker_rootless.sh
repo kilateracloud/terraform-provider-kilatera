@@ -30,6 +30,9 @@ for package in docker.io podman-docker; do
 done
 if id "$user" > /dev/null 2>&1; then
   [ "$(id -u "$user")" -ge 1000 ] || refuse "$user is a system account."
+  for file in /etc/subuid /etc/subgid; do
+    grep -q "^$user:" "$file" || refuse "$user has no range in $file, which rootless Docker needs."
+  done
   for group in $(id -nG "$user"); do
     case $group in root | sudo | admin | docker) refuse "$user must not have root rights, and it is in the group $group." ;; esac
   done

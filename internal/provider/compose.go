@@ -11,14 +11,22 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
+
+// useDaemon is for scripts that get docker_host as $2. Empty leaves the choice to the docker command.
+const useDaemon = `[ -z "$2" ] || export DOCKER_HOST="$2"
+`
 
 type composeResource struct{ client }
 
 type composeModel struct {
 	Directory   types.String `tfsdk:"directory"`
 	Content     types.String `tfsdk:"content"`
+	DockerHost  types.String `tfsdk:"docker_host"`
 	WaitSeconds types.Int64  `tfsdk:"wait_seconds"`
 	Running     types.Bool   `tfsdk:"running"`
 }
@@ -31,8 +39,14 @@ func (r *composeResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 	resp.Schema = schema.Schema{
 		Description: "A Docker Compose stack, run by the docker compose command of the server. Destroying it removes the containers and networks, never a volume or a folder.",
 		Attributes: map[string]schema.Attribute{
-			"directory":    pathAttribute("Folder for compose.yml. It must exist."),
-			"content":      schema.StringAttribute{Required: true, Description: "Compose file, with a name at the top. It is in the state, so refer to files for secrets. Put the version of a mounted file in a label, so a new version replaces the container."},
+			"directory": pathAttribute("Folder for compose.yml. It must exist."),
+			"content":   schema.StringAttribute{Required: true, Description: "Compose file, with a name at the top. It is in the state, so refer to files for secrets. Put the version of a mounted file in a label, so a new version replaces the container."},
+			"docker_host": schema.StringAttribute{
+				Optional:      true,
+				Description:   "Socket of the daemon on the server, such as the docker_host of kilatera_docker_rootless. Another one replaces the stack, and volumes stay behind. Default is the daemon that the docker command of the login uses.",
+				Validators:    []validator.String{matches(`^unix://(/[A-Za-z0-9_.-]+)+$`, "a socket, such as unix:///run/user/1000/docker.sock")},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
 			"wait_seconds": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(300), Description: "How long to wait until every container is running and healthy. Default 300."},
 			"running":      schema.BoolAttribute{Computed: true, Description: "Whether every service runs and none is unhealthy. When it is false, the next apply starts the stack."},
 		},
@@ -58,16 +72,16 @@ func (r *composeResource) apply(ctx context.Context, m composeModel, diags *diag
 	// The pull comes on top of the wait.
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+20*time.Minute)
 	defer cancel()
-	_, err := r.remote.run(ctx, m.Content.ValueString(), `cd "$1"
+	_, err := r.remote.run(ctx, m.Content.ValueString(), useDaemon+`cd "$1"
 umask 022
 new=.compose.new.yml
 trap 'rm -f "$new"' EXIT
 cat > "$new"
 docker compose -f "$new" config --quiet
 mv -f "$new" compose.yml
-docker compose --progress quiet up --detach --remove-orphans --quiet-pull --wait --wait-timeout "$2" < /dev/null ||
+docker compose --progress quiet up --detach --remove-orphans --quiet-pull --wait --wait-timeout "$3" < /dev/null ||
   { docker compose ps --all >&2; docker compose logs --no-color --tail 15 >&2; exit 1; }`,
-		m.Directory.ValueString(), fmt.Sprint(wait))
+		m.Directory.ValueString(), m.DockerHost.ValueString(), fmt.Sprint(wait))
 	if err != nil {
 		diags.AddError("Could not start the stack in "+m.Directory.ValueString(), err.Error())
 	}
@@ -80,13 +94,15 @@ func (r *composeResource) read(ctx context.Context, m *composeModel) error {
 	if err != nil {
 		return err
 	}
-	bad, err := r.remote.run(ctx, "", `cd "$1"
+	// Without its daemon nothing runs, and the resource that makes the daemon has to get its turn.
+	bad, err := r.remote.run(ctx, "", useDaemon+`cd "$1"
+if [ -n "$2" ] && ! docker info > /dev/null 2>&1; then echo daemon; exit; fi
 services=$(docker compose config --services)
 states=$(docker compose ps --all --format '{{.Service}} {{.State}}/{{.Health}}')
 for service in $services; do
   echo "$states" | grep -q "^$service " || echo "$service"
 done
-echo "$states" | grep -Ev ' running/(healthy|starting)?$' || true`, dir)
+echo "$states" | grep -Ev ' running/(healthy|starting)?$' || true`, dir, m.DockerHost.ValueString())
 	if err != nil {
 		return err
 	}
@@ -155,10 +171,10 @@ func (r *composeResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	_, err := r.remote.run(ctx, "", `[ -f "$1/compose.yml" ] || exit 0
+	_, err := r.remote.run(ctx, "", useDaemon+`[ -f "$1/compose.yml" ] || exit 0
 cd "$1"
 docker compose --progress quiet down --remove-orphans
-rm -f compose.yml`, m.Directory.ValueString())
+rm -f compose.yml`, m.Directory.ValueString(), m.DockerHost.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Could not remove the stack in "+m.Directory.ValueString(), err.Error())
 	}

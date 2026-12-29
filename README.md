@@ -20,7 +20,7 @@ Docs: [Resources and settings](docs/index.md) · [Contributing](CONTRIBUTING.md)
 
 - **A destroy never deletes data.** Folders go only when they are empty, and volumes stay.
 - **A plan reads the server**, so it shows what somebody changed by hand.
-- **`kilatera_compose_stack` and the postgres module need Docker as root.** They do not use the daemon of `kilatera_docker_rootless` yet.
+- **Docker as root or rootless.** `docker_host` of a stack and `rootless` of the postgres module take the daemon of `kilatera_docker_rootless`.
 - **Not here:** other users, SSH settings, firewalls, other packages, and the API of a cloud.
 
 ## Repository layout

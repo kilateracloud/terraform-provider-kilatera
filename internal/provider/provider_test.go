@@ -173,3 +173,10 @@ func TestAccComposeStack(t *testing.T) {
 		},
 	})
 }
+
+func TestAccRootlessNeedsUbuntu(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps:                    []resource.TestStep{{Config: sshSudo(rootless("apps", "")), ExpectError: regexp.MustCompile("Only Ubuntu is supported")}},
+	})
+}
