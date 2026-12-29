@@ -1,4 +1,4 @@
-.PHONY: help hooks fmt lint vuln docs test
+.PHONY: help hooks fmt lint scan vuln docs test
 help: ## Show this list
 	@grep -E '^[a-z]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | expand -t 10
 
@@ -9,9 +9,11 @@ fmt: ## Format Go and Terraform
 	gofmt -l -w .
 	terraform fmt -recursive
 
-lint: ## Check the code, without a server
+lint: scan ## Check the code, without a server
 	golangci-lint run
 	terraform fmt -recursive -check
+
+scan: ## Check the shell scripts, and look for secrets
 	shellcheck .githooks/pre-commit tests/run.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
 	gitleaks git --redact --no-banner --log-level warn .
 

@@ -45,7 +45,7 @@ After two failed attempts at the same problem, it stops and explains what it tri
 2. Branch from the latest `main`, with a name from the list below.
 3. Write one failing test for the next small step. Make sure that it fails for the correct reason, not because of a typo or a missing tool.
 4. Write the least code that makes the test pass. Then clean up while the tests pass, and take the next step.
-5. Run `make fmt lint vuln docs`, then `make test`. CI does not run ShellCheck or gitleaks, so run `make lint` yourself.
+5. Run `make fmt lint vuln docs`, then `make test`.
 6. Add a line to [CHANGELOG.md](CHANGELOG.md) when users notice the change.
 7. Open a pull request into `main`: what changed, why, the message of the failing test, and the checks you ran or skipped.
 8. The owner squash merges it. Then remove your own branch and worktree, and nobody else's.
