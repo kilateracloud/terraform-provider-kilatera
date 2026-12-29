@@ -1,0 +1,201 @@
+package provider
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+)
+
+//go:embed scripts/docker_rootless.sh
+var dockerRootlessScript string
+
+type dockerRootlessResource struct{ client }
+
+type dockerRootlessModel struct {
+	User           types.String `tfsdk:"user"`
+	MemoryMax      types.String `tfsdk:"memory_max"`
+	MemorySwapMax  types.String `tfsdk:"memory_swap_max"`
+	DisableRootful types.Bool   `tfsdk:"disable_rootful"`
+	UID            types.Int64  `tfsdk:"uid"`
+	DockerHost     types.String `tfsdk:"docker_host"`
+	Running        types.Bool   `tfsdk:"running"`
+}
+
+func (r *dockerRootlessResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = "kilatera_docker_rootless"
+}
+
+func limitAttribute(description string) schema.StringAttribute {
+	return schema.StringAttribute{
+		Optional: true, Computed: true,
+		Default:     stringdefault.StaticString("infinity"),
+		Description: description + " Default infinity.",
+		Validators:  []validator.String{matches(`^(infinity|[1-9][0-9]*[KMGT]?)$`, "a size such as 512M or 2G, or infinity")},
+	}
+}
+
+func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data.",
+		Attributes: map[string]schema.Attribute{
+			"user": schema.StringAttribute{
+				Required:      true,
+				Description:   "User that runs the daemon. Made when it does not exist, without a password or a login shell. One with sudo or docker rights is refused.",
+				Validators:    []validator.String{matches(`^[a-z_][a-z0-9_-]{0,31}$`, "a Linux user name")},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			"memory_max":      limitAttribute("Memory for the daemon and all its containers together, such as 2G."),
+			"memory_swap_max": limitAttribute("Swap for the daemon and all its containers together, such as 512M."),
+			"disable_rootful": schema.BoolAttribute{
+				Optional: true, Computed: true,
+				Default:     booldefault.StaticBool(false),
+				Description: "Stops the root daemon that the server already had, and keeps it off. Refused while it has containers. A server without Docker never gets a root daemon. Default false.",
+			},
+			"uid": schema.Int64Attribute{
+				Computed: true, Description: "Number of the user.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
+			"docker_host": schema.StringAttribute{
+				Computed: true, Description: "Address of the daemon on the server, for DOCKER_HOST.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"running": schema.BoolAttribute{Computed: true, Description: "Whether the daemon answers and starts at boot. When it is false, the next apply repairs it."},
+		},
+	}
+}
+
+func (r *dockerRootlessResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if !req.Plan.Raw.IsNull() {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("running"), true)...)
+	}
+}
+
+func (r *dockerRootlessResource) apply(ctx context.Context, m *dockerRootlessModel, diags *diag.Diagnostics) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+	user := m.User.ValueString()
+	_, err := r.remote.run(ctx, "", dockerRootlessScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()))
+	if err == nil {
+		err = r.read(ctx, m)
+	}
+	if err != nil {
+		diags.AddError("Could not set up rootless Docker for "+user, err.Error())
+	}
+}
+
+// read fills in what is on the server.
+func (r *dockerRootlessResource) read(ctx context.Context, m *dockerRootlessModel) error {
+	out, err := r.remote.run(ctx, "", `[ "$(id -u)" = 0 ] || { echo "This needs root: log in as root, or set sudo = true in the provider." >&2; exit 1; }
+uid=$(id -u "$1" 2> /dev/null) || exit 44
+home=$(getent passwd "$1" | cut -d: -f6)
+[ -f "$home/.config/systemd/user/docker.service" ] || exit 44
+running=false
+if [ -e "/var/lib/systemd/linger/$1" ] && [ -e "$home/.config/systemd/user/default.target.wants/docker.service" ] &&
+  docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; then running=true; fi
+rootful=false
+! systemctl is-active -q docker.service docker.socket || rootful=true
+limit() { v=$(sed -n "s/^$1=//p" "/etc/systemd/system/user-$uid.slice.d/kilatera.conf" 2> /dev/null || true); echo "${v:-infinity}"; }
+echo "$uid" "$running" "$rootful" "$(limit MemoryMax)" "$(limit MemorySwapMax)"`, m.User.ValueString())
+	if err != nil {
+		return err
+	}
+	f := strings.Fields(out)
+	if len(f) != 5 {
+		return fmt.Errorf("unexpected answer: %q", out)
+	}
+	uid, err := strconv.ParseInt(f[0], 10, 64)
+	if err != nil {
+		return err
+	}
+	m.UID, m.DockerHost = types.Int64Value(uid), types.StringValue(fmt.Sprintf("unix:///run/user/%d/docker.sock", uid))
+	m.Running = types.BoolValue(f[1] == "true")
+	// False means "leave it alone", so only a true can be out of date.
+	m.DisableRootful = types.BoolValue(m.DisableRootful.ValueBool() && f[2] == "false")
+	m.MemoryMax, m.MemorySwapMax = types.StringValue(f[3]), types.StringValue(f[4])
+	return nil
+}
+
+func (r *dockerRootlessResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var m dockerRootlessModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	r.apply(ctx, &m, &resp.Diagnostics)
+	if !resp.Diagnostics.HasError() {
+		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+	}
+}
+
+func (r *dockerRootlessResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var m dockerRootlessModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	r.apply(ctx, &m, &resp.Diagnostics)
+	if !resp.Diagnostics.HasError() {
+		resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+	}
+}
+
+func (r *dockerRootlessResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var m dockerRootlessModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	err := r.read(ctx, &m)
+	if errors.Is(err, errMissing) {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Could not read rootless Docker of "+m.User.ValueString(), err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+}
+
+func (r *dockerRootlessResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var m dockerRootlessModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	_, err := r.remote.run(ctx, "", `uid=$(id -u "$1" 2> /dev/null) || exit 0
+home=$(getent passwd "$1" | cut -d: -f6)
+cd /
+if [ -f "$home/.config/systemd/user/docker.service" ]; then
+  systemctl start "user@$uid.service"
+  runuser -u "$1" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    dockerd-rootless-setuptool.sh uninstall --force > /dev/null
+fi
+loginctl disable-linger "$1"
+rm -f "/etc/systemd/system/user-$uid.slice.d/kilatera.conf"
+rmdir "/etc/systemd/system/user-$uid.slice.d" 2> /dev/null || true
+systemctl daemon-reload`, m.User.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Could not stop rootless Docker of "+m.User.ValueString(), err.Error())
+	}
+}
+
+func (r *dockerRootlessResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("user"), req, resp)
+}

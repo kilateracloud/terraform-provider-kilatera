@@ -1,0 +1,120 @@
+#!/bin/sh
+# Arguments: user, memory limit, swap limit, true to stop the root daemon.
+set -eu
+user=$1 memory=$2 swap=$3 disable_rootful=$4
+root_socket=unix:///var/run/docker.sock
+
+refuse() { echo "$1" >&2; exit 1; }
+has() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
+apt() { DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=300 "$@" > /dev/null; }
+# put <file>: writes a system file only when it differs.
+put() {
+  text=$(cat)
+  [ "$(cat "$1" 2> /dev/null)" = "$text" ] || { mkdir -p "$(dirname "$1")"; printf '%s\n' "$text" > "$1"; chmod 0644 "$1"; }
+}
+root_docker() { systemctl is-active -q docker.service docker.socket; }
+stop_root_docker() {
+  systemctl disable --now --quiet docker.socket docker.service
+  pgrep -u 0 containerd-shim > /dev/null || systemctl disable --now --quiet containerd.service
+  rm -f /var/run/docker.sock
+}
+
+# Everything that can be refused comes before the first change.
+[ "$(id -u)" = 0 ] || refuse "This needs root: log in as root, or set sudo = true in the provider."
+# shellcheck source=/dev/null
+. /etc/os-release
+[ "$ID" = ubuntu ] || refuse "Only Ubuntu is supported, and this server runs $ID."
+[ -d /run/systemd/system ] || refuse "The server does not run systemd."
+for package in docker.io podman-docker; do
+  ! has "$package" || refuse "The package $package is in the way of docker-ce. Remove it first."
+done
+if id "$user" > /dev/null 2>&1; then
+  [ "$(id -u "$user")" -ge 1000 ] || refuse "$user is a system account."
+  for group in $(id -nG "$user"); do
+    case $group in root | sudo | admin | docker) refuse "$user must not have root rights, and it is in the group $group." ;; esac
+  done
+  if command -v sudo > /dev/null && LC_ALL=C sudo -n -l -U "$user" | grep -q 'may run the following'; then
+    refuse "$user must not have root rights, and sudo gives it some."
+  fi
+fi
+if [ "$disable_rootful" = true ] && root_docker; then
+  containers=$(docker -H "$root_socket" ps -aq)
+  [ -z "$containers" ] || refuse "The root daemon still has containers, so it is not stopped. Remove them, or leave disable_rootful out."
+fi
+
+# Two of these at once would both run apt.
+exec 9> /run/lock/kilatera-docker-rootless
+flock 9
+
+fresh=true
+! has docker-ce || fresh=false
+missing=
+for package in docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras uidmap dbus-user-session slirp4netns iproute2 iptables; do
+  has "$package" || missing="$missing $package"
+done
+if [ -n "$missing" ]; then
+  apt update
+  if ! apt-cache policy docker-ce | grep -q 'Candidate: [0-9]'; then
+    apt install --no-install-recommends ca-certificates curl
+    mkdir -p /etc/apt/keyrings
+    curl -fsSL --retry 3 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+    chmod 0644 /etc/apt/keyrings/docker.asc
+    put /etc/apt/sources.list.d/docker.sources << S
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: ${UBUNTU_CODENAME:-$VERSION_CODENAME}
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+S
+    apt update
+  fi
+  # shellcheck disable=SC2086
+  apt install --no-install-recommends --no-upgrade $missing
+  # The package has just started a root daemon that nobody asked for.
+  [ "$fresh" = false ] || stop_root_docker
+fi
+
+# The root daemon loads this module; a rootless one is not allowed to.
+echo nf_tables | put /etc/modules-load.d/docker-rootless.conf
+modprobe nf_tables
+
+id "$user" > /dev/null 2>&1 || useradd --create-home --shell /usr/sbin/nologin "$user"
+uid=$(id -u "$user")
+home=$(getent passwd "$user" | cut -d: -f6)
+
+# Without this, the CPU limit of a container is ignored.
+put /etc/systemd/system/user@.service.d/delegate.conf << 'S'
+[Service]
+Delegate=cpu cpuset io memory pids
+S
+put "/etc/systemd/system/user-$uid.slice.d/kilatera.conf" << S
+[Slice]
+MemoryMax=$memory
+MemorySwapMax=$swap
+S
+systemctl daemon-reload
+loginctl enable-linger "$user"
+systemctl start "user@$uid.service"
+
+as_user() {
+  (cd / && runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@")
+}
+# shellcheck disable=SC2016
+as_user sh -euc 'mkdir -p "$HOME/.config/docker"
+f=$HOME/.config/docker/daemon.json
+[ -e "$f" ] || echo "{\"log-driver\": \"json-file\", \"log-opts\": {\"max-size\": \"10m\", \"max-file\": \"3\"}}" > "$f"'
+[ -f "$home/.config/systemd/user/docker.service" ] || as_user dockerd-rootless-setuptool.sh install --force > /dev/null
+as_user systemctl --user enable --now --quiet docker.service
+
+tries=0
+until docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 60 ]; then
+    journalctl --no-pager -n 20 "_SYSTEMD_USER_UNIT=docker.service" "_UID=$uid" >&2
+    refuse "The rootless daemon does not answer."
+  fi
+  sleep 1
+done
+
+if [ "$disable_rootful" = true ]; then stop_root_docker; fi

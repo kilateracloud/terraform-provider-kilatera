@@ -12,7 +12,7 @@ fmt: ## Format Go and Terraform
 lint: ## Check the code, without a server
 	golangci-lint run
 	terraform fmt -recursive -check
-	shellcheck .githooks/pre-commit tests/run.sh modules/postgres/scripts/*.sh
+	shellcheck .githooks/pre-commit tests/run.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
 	gitleaks git --redact --no-banner --log-level warn .
 
 vuln: ## Look for known security holes in the libraries
@@ -22,6 +22,6 @@ docs: ## Write docs/ from the code and examples/
 	go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@v0.25.0 generate --provider-name kilatera
 
 test: ## Run every test on a server in a container; needs Docker
-	$(MAKE) -j2 test-provider test-postgres
+	$(MAKE) -j3 test-provider test-postgres test-rootless
 test-%:
 	tests/run.sh $*

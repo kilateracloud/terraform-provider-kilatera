@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: run.sh [provider|postgres]. Runs the tests on a server in a container, over a real SSH connection.
+# Usage: run.sh [provider|postgres|rootless]. Runs the tests on a server in a container, over a real SSH connection.
 # shellcheck disable=SC2016
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,13 +21,29 @@ old='postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94
 rclone="$(grep -oE 'rclone/rclone:[^"]+@sha256:[a-f0-9]+' modules/postgres/variables.tf)"
 
 ssh-keygen -q -t ed25519 -N '' -f "${dir}/key"
-docker build -q -t "${name}:local" - > /dev/null <<'D'
+if [ "${part}" = rootless ]; then
+  docker build -q -t "${name}:local" - > /dev/null <<'D'
+FROM ubuntu:26.04
+RUN apt-get update -q && apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus kmod openssh-server sudo > /dev/null; \
+  rm -f /usr/sbin/policy-rc.d; useradd -m ops; useradd -m -G sudo boss; useradd -m helper; mkdir -p -m 0700 /root/.ssh /home/ops/.ssh; chown ops /home/ops/.ssh; \
+  echo 'ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ops; echo 'helper ALL=(ALL) NOPASSWD: /bin/ls' > /etc/sudoers.d/helper
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+D
+  docker run -d --name "${name}" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v /var/lib/docker -v /var/lib/containerd -v /home -p 127.0.0.1::22 "${name}:local" > /dev/null
+  for _ in $(seq 30); do on 'systemctl is-system-running 2> /dev/null | grep -qE "running|degraded"' && break; sleep 1; done
+  # The kernel of the container host has nf_tables, but the container lacks the file that says so.
+  on 'd="/lib/modules/$(uname -r)"; mkdir -p "$d"; echo kernel/net/netfilter/nf_tables.ko > "$d/modules.builtin"; touch "$d/modules.order"; depmod 2> /dev/null'
+  on 'cat > /home/ops/.ssh/authorized_keys; chown ops /home/ops/.ssh/authorized_keys; systemctl start ssh.service' < "${dir}/key.pub"
+else
+  docker build -q -t "${name}:local" - > /dev/null <<'D'
 FROM docker:29-dind
 RUN apk add -q --no-cache openssh-server sudo && ssh-keygen -A && adduser -D ops && passwd -u ops > /dev/null 2>&1; \
   echo 'ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ops; mkdir -p -m 0700 /root/.ssh /home/ops/.ssh; chown ops /home/ops/.ssh
 D
-docker run -d --name "${name}" --privileged -p 127.0.0.1::22 "${name}:local" > /dev/null
-on 'cat > /root/.ssh/authorized_keys; cp /root/.ssh/authorized_keys /home/ops/.ssh/; chown ops /home/ops/.ssh/authorized_keys; /usr/sbin/sshd' < "${dir}/key.pub"
+  docker run -d --name "${name}" --privileged -p 127.0.0.1::22 "${name}:local" > /dev/null
+  on 'cat > /root/.ssh/authorized_keys; cp /root/.ssh/authorized_keys /home/ops/.ssh/; chown ops /home/ops/.ssh/authorized_keys; /usr/sbin/sshd' < "${dir}/key.pub"
+fi
 port="$(docker port "${name}" 22 | head -1 | sed 's/.*://')"
 cat > "${dir}/ssh_config" <<C
 Host test-server test-sudo
@@ -48,6 +64,16 @@ printf '#!/bin/sh\nexec %s -F %s "$@"\n' "$(command -v ssh)" "${dir}/ssh_config"
 chmod +x "${dir}/bin/ssh"
 export PATH="${dir}/bin:${PATH}"
 
+acceptance() {
+  TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v terraform)" KILATERA_TEST_CONTAINER="${name}" KILATERA_TEST_IMAGE="${image%@*}" go test ./... -count=1 -timeout 20m "$@"
+}
+if [ "${part}" = rootless ]; then
+  echo "== rootless"
+  docker image inspect "${image}" > /dev/null 2>&1 || docker pull -q "${image}" > /dev/null
+  KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run TestAccDockerRootless
+  exit
+fi
+
 for _ in $(seq 30); do on 'docker info > /dev/null 2>&1' && break; sleep 1; done
 # Kept on this computer, so only the first run downloads them.
 for i in "${old}" "${image}" "${rclone}"; do
@@ -57,7 +83,7 @@ done
 
 if [ "${part}" != postgres ]; then
   echo "== provider"
-  TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v terraform)" KILATERA_TEST_CONTAINER="${name}" KILATERA_TEST_IMAGE="${image%@*}" go test ./... -count=1 -timeout 10m
+  acceptance -skip TestAccDockerRootless
 fi
 if [ "${part}" = provider ]; then exit; fi
 
