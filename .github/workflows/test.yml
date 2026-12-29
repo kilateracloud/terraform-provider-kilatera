@@ -54,6 +54,11 @@ jobs:
       fail-fast: false
       matrix:
         part: [provider, postgres, rootless, rootless-stack, rootless-postgres]
+        ubuntu: ["26.04"]
+        include:
+          - { part: rootless, ubuntu: "24.04" }
+          - { part: rootless-stack, ubuntu: "24.04" }
+          - { part: rootless-postgres, ubuntu: "24.04" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,3 +70,5 @@ jobs:
         with:
           terraform_wrapper: false
       - run: tests/run.sh ${{ matrix.part }}
+        env:
+          UBUNTU: ${{ matrix.ubuntu }}

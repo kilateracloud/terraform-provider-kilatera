@@ -31,7 +31,7 @@ On the server:
 - `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`.
 - A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
 - For a stack: Docker with the Compose plugin.
-- For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`.
+- For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
 
 On your computer:
 
@@ -115,7 +115,7 @@ terraform-provider-kilatera/
 make test
 ```
 
-It runs every test, on servers in containers, and needs Docker. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
+It runs every test, on servers in containers, and needs Docker. CI runs the rootless tests on Ubuntu 24.04 too. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
 
 ## Deployment
 

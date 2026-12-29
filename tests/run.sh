@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Usage: run.sh provider|postgres|rootless|rootless-stack|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection.
+# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-stack|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
 # shellcheck disable=SC2016
 set -euo pipefail
 part="${1:-}"
+ubuntu="${UBUNTU:-26.04}"
 case "${part}" in
   provider | postgres | rootless | rootless-stack | rootless-postgres) ;;
   *) sed -n 2p "$0" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 name="terraform-provider-kilatera-test-${part}"
+[[ "${part}" != rootless* ]] || name="${name}-${ubuntu}"
 dir="$(mktemp -d)"
 trap 'docker rm -fv "${name}" > /dev/null 2>&1 || true; docker image rm "${name}:local" > /dev/null 2>&1 || true; rm -rf "${dir}"' EXIT
 
@@ -28,8 +30,9 @@ ssh-keygen -q -t ed25519 -N '' -f "${dir}/key"
 if [[ "${part}" = rootless* ]]; then
   packages=true
   [ "${part}" != rootless ] || packages=false
-  docker build -q -t "${name}:local" --build-arg "packages=${packages}" - > /dev/null <<'D'
-FROM ubuntu:26.04
+  docker build -q -t "${name}:local" --build-arg "ubuntu=${ubuntu}" --build-arg "packages=${packages}" - > /dev/null <<'D'
+ARG ubuntu
+FROM ubuntu:${ubuntu}
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends systemd systemd-sysv dbus kmod openssh-server sudo > /dev/null; \
   rm -f /usr/sbin/policy-rc.d; useradd -m ops; useradd -m -G sudo boss; useradd -m helper; mkdir -p -m 0700 /root/.ssh /home/ops/.ssh; chown ops /home/ops/.ssh; \
   echo 'ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ops; echo 'helper ALL=(ALL) NOPASSWD: /bin/ls' > /etc/sudoers.d/helper

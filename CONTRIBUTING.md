@@ -56,6 +56,7 @@ After two failed attempts at the same problem, it stops and explains what it tri
 - `make docs` writes `docs/` from the descriptions in the code and from `examples/`. Never edit `docs/` by hand.
 - `make test` starts servers in containers and removes them. The rootless parts download packages from the internet.
 - To run one part, use `make test-<part>`: `provider`, `postgres`, `rootless`, `rootless-stack` or `rootless-postgres`.
+- The rootless parts use Ubuntu 26.04. CI also runs them on 24.04. To do that yourself, use `UBUNTU=24.04 make test-rootless`.
 
 Branch names, in lowercase with hyphens ([Conventional Branch](https://conventionalbranch.org/#branch-naming-prefixes)):
 
