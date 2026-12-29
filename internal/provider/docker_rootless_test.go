@@ -35,8 +35,7 @@ func direct(config string) string {
 	return fmt.Sprintf("provider \"kilatera\" { command = [\"docker\", \"exec\", \"-i\", %q] }\n", os.Getenv("KILATERA_TEST_CONTAINER")) + config
 }
 
-// load copies the test image into a daemon of the test server.
-func load(t *testing.T, daemon string) {
+func loadImage(t *testing.T, daemon string) {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", `docker save "$1" | docker exec -i "$2" sh -c "$3 docker load -q > /dev/null; docker tag ${1##*@} $4"`,
 		"sh", os.Getenv("KILATERA_TEST_IMAGE_FROM"), os.Getenv("KILATERA_TEST_CONTAINER"), daemon, os.Getenv("KILATERA_TEST_IMAGE"))
@@ -51,8 +50,9 @@ func TestAccDockerRootlessRefuses(t *testing.T) {
 		{"containerd of Ubuntu", `mkdir -p /tmp/c/DEBIAN; printf 'Package: containerd\nVersion: 1\nArchitecture: all\nMaintainer: test\nDescription: test\n' > /tmp/c/DEBIAN/control
 dpkg-deb -b /tmp/c /tmp/c.deb; dpkg -i /tmp/c.deb`, "apps", `containerd is in the way`, `dpkg -s containerd > /dev/null; dpkg -P containerd`},
 		{"a group as strong as root", `groupadd lxd; useradd -m -G lxd vm`, "vm", `in the group lxd`, `userdel -r vm 2> /dev/null; groupdel lxd`},
-		{"Docker from elsewhere", `printf '[Service]\nExecStart=/bin/sleep infinity\n' > /etc/systemd/system/docker.service; systemctl daemon-reload; systemctl start docker.service`,
-			"apps", `not\s+from\s+the\s+package\s+docker-ce`, `systemctl is-active docker.service; systemctl stop docker.service; rm /etc/systemd/system/docker.service; systemctl daemon-reload`},
+		{"the group docker", `groupadd docker; useradd -m -G docker dock`, "dock", `in the group docker`, `userdel -r dock 2> /dev/null; groupdel docker`},
+		{"Docker from elsewhere", `: > /var/lib/kilatera-docker-rootless.installing; printf '[Service]\nExecStart=/bin/sleep infinity\n' > /etc/systemd/system/docker.service; systemctl daemon-reload; systemctl start docker.service`,
+			"apps", `not\s+from\s+the\s+package\s+docker-ce`, `rm /var/lib/kilatera-docker-rootless.installing; systemctl is-active docker.service; systemctl stop docker.service; rm /etc/systemd/system/docker.service; systemctl daemon-reload`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			on(t, c.before)
@@ -102,6 +102,15 @@ dpkg-deb -b /tmp/p /tmp/p.deb; dpkg -i /tmp/p.deb`)
 					if on(t, "command -v docker || true; id apps 2> /dev/null || true") != "" {
 						t.Fatal("a refused apply changed the server")
 					}
+					on(t, `echo 'DPkg::Pre-Invoke {"! [ -e /var/lib/kilatera-docker-rootless.installing ] || exit 1";};' > /etc/apt/apt.conf.d/99break`)
+				},
+				Config: sshSudo(limited), ExpectError: regexp.MustCompile("Pre-Invoke"),
+			},
+			{
+				PreConfig: func() {
+					if on(t, "ls /var/lib/kilatera-docker-rootless.installing 2> /dev/null || true") != "" {
+						t.Fatal("the mark of an installation stayed, but nothing was installed")
+					}
 					on(t, `echo 'DPkg::Post-Invoke {"! dpkg -s docker-ce-rootless-extras > /dev/null 2>&1 || exit 1";};' > /etc/apt/apt.conf.d/99break`)
 				},
 				Config: sshSudo(limited), ExpectError: regexp.MustCompile("Post-Invoke"),
@@ -111,6 +120,7 @@ dpkg-deb -b /tmp/p /tmp/p.deb; dpkg -i /tmp/p.deb`)
 				Config:    sshSudo(limited),
 				Check: resource.ComposeTestCheckFunc(rootOff, limits,
 					expect(`find $(find /run -maxdepth 1 -type d -perm /022) -maxdepth 1 -name 'kilatera*'`, ""),
+					expect(`stat -c %a /run/kilatera-docker-rootless.lock`, "600"),
 					expect(rootlessDocker+`docker info -f '{{.SecurityOptions}} {{.CgroupDriver}}' | grep -o -e 'name=rootless' -e systemd`, "name=rootless\nsystemd"),
 					expect(`getent passwd apps | cut -d: -f7; id -nG apps; passwd -S apps | cut -d' ' -f2`, "/usr/sbin/nologin\napps\nL"),
 					func(s *terraform.State) error {
@@ -123,7 +133,7 @@ dpkg-deb -b /tmp/p /tmp/p.deb; dpkg -i /tmp/p.deb`)
 			{ResourceName: "kilatera_docker_rootless.r", ImportState: true, ImportStateId: "apps", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "user"},
 			{
 				PreConfig: func() {
-					load(t, rootlessDocker)
+					loadImage(t, rootlessDocker)
 					on(t, rootlessDocker+`docker run -d --init --name probe --cpus 0.5 --restart unless-stopped `+os.Getenv("KILATERA_TEST_IMAGE")+` sleep 100000`)
 					on(t, `sed -i s/1G/2G/ /etc/systemd/system/user-*.slice.d/kilatera.conf; systemctl daemon-reload; loginctl disable-linger apps`)
 				},
@@ -145,8 +155,14 @@ dpkg-deb -b /tmp/p /tmp/p.deb; dpkg -i /tmp/p.deb`)
 			},
 			{
 				PreConfig: func() {
-					on(t, "systemctl start docker.service")
-					load(t, rootDocker)
+					on(t, `mkdir -p /etc/docker; echo '{"broken' > /etc/docker/daemon.json; systemctl start docker.socket`)
+				},
+				Config: direct(off), ExpectError: regexp.MustCompile(`root\s+daemon\s+does\s+not\s+answer`),
+			},
+			{
+				PreConfig: func() {
+					on(t, "rm /etc/docker/daemon.json; systemctl stop docker.socket docker.service; systemctl reset-failed docker.socket docker.service; systemctl start docker.service")
+					loadImage(t, rootDocker)
 					on(t, rootDocker+`docker run -d --init --name old `+os.Getenv("KILATERA_TEST_IMAGE")+` sleep 100000`)
 				},
 				Config: direct(off), ExpectError: regexp.MustCompile("still has containers"),
@@ -195,7 +211,7 @@ func TestAccDockerRootlessStack(t *testing.T) {
 		Steps: []resource.TestStep{
 			{Config: hosted(`"tcp://10.0.0.1:2375"`), ExpectError: regexp.MustCompile("must be a socket")},
 			{Config: direct(rootless("apps", ""))},
-			{PreConfig: func() { load(t, rootlessDocker) }, Config: config, Check: expectOn(t, rootlessDocker+count, "1")},
+			{PreConfig: func() { loadImage(t, rootlessDocker) }, Config: config, Check: expectOn(t, rootlessDocker+count, "1")},
 			{PreConfig: func() { on(t, rootlessDocker+"cd /srv/stack && docker compose stop -t 1 2> /dev/null") }, Config: config, Check: expectOn(t, rootlessDocker+count, "1")},
 			{
 				PreConfig: func() {
@@ -222,7 +238,7 @@ rm /home/apps/.config/systemd/user/docker.service`)
 			{
 				PreConfig: func() {
 					on(t, "systemctl start docker.service")
-					load(t, rootDocker)
+					loadImage(t, rootDocker)
 					on(t, `u=$(id -u apps); cd /; runuser -u apps -- env XDG_RUNTIME_DIR=/run/user/$u systemctl --user stop docker.service
 runuser -u apps -- ln -sf /var/run/docker.sock /run/user/$u/docker.sock`)
 				},
@@ -236,9 +252,17 @@ runuser -u apps -- ln -sf /var/run/docker.sock /run/user/$u/docker.sock`)
 					resource.TestCheckResourceAttr("kilatera_docker_rootless.r", "running", "false"),
 					resource.TestCheckResourceAttr("kilatera_compose_stack.s", "running", "false")),
 			},
+			{Config: config, Check: expectOn(t, rootlessDocker+"timeout 20 "+count, "1")},
 			{
 				PreConfig: func() {
-					on(t, `pkill -CONT -u apps -x dockerd; loginctl disable-linger apps; systemctl stop "user@$(id -u apps).service"; userdel apps`)
+					on(t, `mkdir -p /srv/real/stack; chmod 755 /srv/real; ln -s real /srv/link`)
+				},
+				Config: strings.ReplaceAll(config, "/srv/stack", "/srv/link/stack"), ExpectError: regexp.MustCompile(`symbolic\s+link`),
+			},
+			{PreConfig: func() { on(t, "rm -r /srv/link /srv/real") }, Config: config},
+			{
+				PreConfig: func() {
+					on(t, `loginctl disable-linger apps; systemctl stop "user@$(id -u apps).service"; userdel apps`)
 				},
 				Config: direct(""), Check: expectOn(t, "ls /srv", ""),
 			},

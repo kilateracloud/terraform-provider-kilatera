@@ -42,7 +42,7 @@ resource "kilatera_compose_stack" "app" {
 
 ### Optional
 
-- `docker_host` (String) Socket of the daemon on the server, such as the docker_host of kilatera_docker_rootless. Another one replaces the stack, and volumes stay behind. For a socket in /run/user, docker runs as that user: the folder must belong to root, and registry logins and an env_file are those the user can read. Default is the daemon that the docker command of the login uses.
+- `docker_host` (String) Socket of the daemon on the server, such as the docker_host of kilatera_docker_rootless. Another one replaces the stack, and volumes stay behind. For a socket in /run/user, docker runs as that user: the folder and those above it must belong to root, without a symbolic link in the path, and registry logins and an env_file are those the user can read. Default is the daemon that the docker command of the login uses.
 - `wait_seconds` (Number) How long to wait until every container is running and healthy. Default 300.
 
 ### Read-Only

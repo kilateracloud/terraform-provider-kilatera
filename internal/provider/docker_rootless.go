@@ -116,7 +116,7 @@ uid=$(id -u "$1" 2> /dev/null) || exit 44
 home=$(getent passwd "$1" | cut -d: -f6)
 running=false
 if [ -e "/var/lib/systemd/linger/$1" ] && [ -e "$home/.config/systemd/user/default.target.wants/docker.service" ] &&
-  timeout 20 runuser -u "$1" -- env HOME="$home" docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; then running=true; fi
+  timeout -k 5 20 runuser -u "$1" -- env -i HOME="$home" PATH=/usr/bin:/bin docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; then running=true; fi
 rootful=false
 ! systemctl is-active -q docker.service docker.socket || rootful=true
 limit() { v=$(sed -n "s/^$1=//p" "/etc/systemd/system/user-$uid.slice.d/kilatera.conf" 2> /dev/null || true); echo "${v:-infinity}"; }

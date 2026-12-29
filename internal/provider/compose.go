@@ -17,23 +17,32 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// useDaemon is for scripts that get the folder as $1 and docker_host as $2. Empty leaves the choice to the docker command.
-// The user of a rootless daemon can put anything in place of its socket, so root talks to it as that user ($as).
-const useDaemon = `[ -z "$2" ] || export DOCKER_HOST="$2"
-as= user=
-uid=$(echo "$2" | sed -n -E 's|^unix://(/var)?/run/user/([0-9]+)/.*|\2|p')
+// The user of a rootless daemon can replace its socket, so root never talks to it directly.
+const onDaemon = `uid=$(echo "$2" | sed -n -E 's|^unix://(/var)?/run/user/([0-9]+)/.*|\2|p')
 [ "$(id -u)" = 0 ] || uid=
-if [ -n "$uid" ]; then
-  user=$(getent passwd "$uid" | cut -d: -f1)
-  as="runuser -u $user -- env HOME=$(getent passwd "$uid" | cut -d: -f6)"
-fi
-# Whether nobody but root can change what is in the current folder.
-safe() {
-  [ -n "$uid" ] || return 0
-  d=$(pwd -P)
-  while [ -z "$(find "$d" -maxdepth 0 \( ! -uid 0 -o -perm /022 \))" ]; do
-    [ "$d" != / ] || return 0
-    d=$(dirname "$d")
+user=$(getent passwd "$uid" | cut -d: -f1)
+home=$(getent passwd "$uid" | cut -d: -f6)
+user_is_gone() { [ -n "$uid" ] && [ -z "$user" ]; }
+on_daemon() {
+  seconds=$1
+  shift
+  if [ -n "$uid" ]; then
+    set -- runuser -u "$user" -- env -i HOME="$home" PATH=/usr/sbin:/usr/bin:/sbin:/bin DOCKER_HOST="$docker_host" "$@"
+  elif [ -n "$docker_host" ]; then
+    set -- env DOCKER_HOST="$docker_host" "$@"
+  fi
+  code=0
+  timeout -k 5 "$seconds" "$@" || code=$?
+  [ "$code" != 124 ] || echo "Docker did not answer within $seconds seconds." >&2
+  return "$code"
+}
+docker_host=$2
+only_root_can_write() {
+  [ "$(pwd -P)" = "$1" ] || return 1
+  folder=$1
+  while [ -z "$(find "$folder" -maxdepth 0 \( ! -uid 0 -o -perm /022 \))" ]; do
+    [ "$folder" != / ] || return 0
+    folder=$(dirname "$folder")
   done
   return 1
 }
@@ -61,7 +70,7 @@ func (r *composeResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"content":   schema.StringAttribute{Required: true, Description: "Compose file, with a name at the top. It is in the state, so refer to files for secrets. Put the version of a mounted file in a label, so a new version replaces the container."},
 			"docker_host": schema.StringAttribute{
 				Optional:      true,
-				Description:   "Socket of the daemon on the server, such as the docker_host of kilatera_docker_rootless. Another one replaces the stack, and volumes stay behind. For a socket in /run/user, docker runs as that user: the folder must belong to root, and registry logins and an env_file are those the user can read. Default is the daemon that the docker command of the login uses.",
+				Description:   "Socket of the daemon on the server, such as the docker_host of kilatera_docker_rootless. Another one replaces the stack, and volumes stay behind. For a socket in /run/user, docker runs as that user: the folder and those above it must belong to root, without a symbolic link in the path, and registry logins and an env_file are those the user can read. Default is the daemon that the docker command of the login uses.",
 				Validators:    []validator.String{matches(`^unix://(/[A-Za-z0-9_.-]+)+$`, "a socket, such as unix:///run/user/1000/docker.sock")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
@@ -90,19 +99,22 @@ func (r *composeResource) apply(ctx context.Context, m composeModel, diags *diag
 	// The pull comes on top of the wait.
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+20*time.Minute)
 	defer cancel()
-	_, err := r.remote.run(ctx, m.Content.ValueString(), useDaemon+`cd "$1"
-safe || { echo "$1 and the folders above it must belong to root, and nobody else may write there, because the stack runs on a rootless daemon." >&2; exit 1; }
-[ -z "$uid" ] || [ -n "$user" ] || { echo "There is no user $uid for $2." >&2; exit 1; }
+	_, err := r.remote.run(ctx, m.Content.ValueString(), onDaemon+`cd "$1"
+if [ -n "$uid" ] && ! only_root_can_write "$1"; then
+  echo "For a rootless daemon, $1 and the folders above it must belong to root, without write access for others or a symbolic link in the path." >&2
+  exit 1
+fi
+if user_is_gone; then echo "There is no user $uid for $2." >&2; exit 1; fi
 umask 022
 new=.compose.new.yml
 rm -f "$new"
 trap 'rm -f "$new"' EXIT
 cat > "$new"
-$as docker compose -f "$new" config --quiet
-mv -f "$new" compose.yml
-$as docker compose --progress quiet up --detach --remove-orphans --quiet-pull --wait --wait-timeout "$3" < /dev/null ||
-  { $as docker compose ps --all >&2; $as docker compose logs --no-color --tail 15 >&2; exit 1; }`,
-		m.Directory.ValueString(), m.DockerHost.ValueString(), fmt.Sprint(wait))
+on_daemon 60 docker compose -f "$new" config --quiet
+mv -fT "$new" compose.yml
+on_daemon "$4" docker compose --progress quiet up --detach --remove-orphans --quiet-pull --wait --wait-timeout "$3" < /dev/null ||
+  { on_daemon 60 docker compose ps --all >&2; on_daemon 60 docker compose logs --no-color --tail 15 >&2; exit 1; }`,
+		m.Directory.ValueString(), m.DockerHost.ValueString(), fmt.Sprint(wait), fmt.Sprint(wait+20*60))
 	if err != nil {
 		diags.AddError("Could not start the stack in "+m.Directory.ValueString(), err.Error())
 	}
@@ -111,10 +123,10 @@ $as docker compose --progress quiet up --detach --remove-orphans --quiet-pull --
 // read fills in what is on the server.
 func (r *composeResource) read(ctx context.Context, m *composeModel) error {
 	dir := m.Directory.ValueString()
-	// What another user put there is not read. It counts as an empty file, so the plan replaces it.
-	content, err := r.remote.run(ctx, "", useDaemon+`[ -e "$1/compose.yml" ] || [ -h "$1/compose.yml" ] || exit 44
+	// What another user may have put there counts as empty, so the plan replaces it.
+	content, err := r.remote.run(ctx, "", onDaemon+`[ -e "$1/compose.yml" ] || [ -h "$1/compose.yml" ] || exit 44
 cd "$1"
-if [ -n "$uid" ] && { [ -h compose.yml ] || ! safe; }; then exit; fi
+if [ -n "$uid" ] && { [ -h compose.yml ] || ! only_root_can_write "$1"; }; then exit; fi
 cat compose.yml`, dir, m.DockerHost.ValueString())
 	if err != nil {
 		return err
@@ -124,10 +136,10 @@ cat compose.yml`, dir, m.DockerHost.ValueString())
 		return nil
 	}
 	// Without its daemon nothing runs, and the resource that makes the daemon has to get its turn.
-	bad, err := r.remote.run(ctx, "", useDaemon+`cd "$1"
-if [ -n "$2" ] && ! timeout 20 $as docker info > /dev/null 2>&1; then echo daemon; exit; fi
-services=$($as docker compose config --services)
-states=$($as docker compose ps --all --format '{{.Service}} {{.State}}/{{.Health}}')
+	bad, err := r.remote.run(ctx, "", onDaemon+`cd "$1"
+if [ -n "$2" ] && ! on_daemon 20 docker info > /dev/null 2>&1; then echo daemon; exit; fi
+services=$(on_daemon 60 docker compose config --services)
+states=$(on_daemon 60 docker compose ps --all --format '{{.Service}} {{.State}}/{{.Health}}')
 for service in $services; do
   echo "$states" | grep -q "^$service " || echo "$service"
 done
@@ -200,10 +212,9 @@ func (r *composeResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	_, err := r.remote.run(ctx, "", useDaemon+`[ -f "$1/compose.yml" ] || exit 0
+	_, err := r.remote.run(ctx, "", onDaemon+`[ -f "$1/compose.yml" ] || exit 0
 cd "$1"
-# Without its user, the daemon and the containers are gone too.
-[ -n "$uid" ] && [ -z "$user" ] || $as docker compose --progress quiet down --remove-orphans
+if ! user_is_gone; then on_daemon 600 docker compose --progress quiet down --remove-orphans; fi
 rm -f compose.yml`, m.Directory.ValueString(), m.DockerHost.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Could not remove the stack in "+m.Directory.ValueString(), err.Error())

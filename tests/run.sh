@@ -26,7 +26,6 @@ rclone="$(grep -oE 'rclone/rclone:[^"]+@sha256:[a-f0-9]+' modules/postgres/varia
 
 ssh-keygen -q -t ed25519 -N '' -f "${dir}/key"
 if [[ "${part}" = rootless* ]]; then
-  # Only the part rootless tests the installation; the others start with the packages.
   packages=true
   [ "${part}" != rootless ] || packages=false
   docker build -q -t "${name}:local" --build-arg "packages=${packages}" - > /dev/null <<'D'

@@ -3,11 +3,12 @@
 set -eu
 user=$1 memory=$2 swap=$3 disable_rootful=$4
 root_socket=unix:///var/run/docker.sock
-# Is there from the installation until its root daemon is off, also when an apply stops halfway.
-installing=/var/lib/kilatera-docker-rootless.installing
+unfinished_install=/var/lib/kilatera-docker-rootless.installing
 
 refuse() { echo "$1" >&2; exit 1; }
-has() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
+status() { dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null || true; }
+has() { [ "$(status "$1")" = installed ]; }
+absent() { case $(status "$1") in '' | not-installed | config-files) ;; *) return 1 ;; esac; }
 apt() { DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=300 "$@" > /dev/null; }
 # put <file>: writes a system file only when it differs.
 put() {
@@ -15,8 +16,9 @@ put() {
   [ "$(cat "$1" 2> /dev/null)" = "$text" ] || { mkdir -p "$(dirname "$1")"; printf '%s\n' "$text" > "$1"; chmod 0644 "$1"; }
 }
 root_docker() { systemctl is-active -q docker.service docker.socket; }
-# Fails when the daemon does not answer, so that it is not taken for an empty one.
-root_containers() { ! root_docker || docker -H "$root_socket" ps -aq; }
+root_containers() {
+  ! root_docker || timeout 60 docker -H "$root_socket" ps -aq || refuse "The root daemon does not answer. See: journalctl -u docker.service"
+}
 refuse_used() {
   containers=$(root_containers)
   [ -z "$containers" ] || refuse "The root daemon still has containers, so it is not stopped. Remove them, or leave disable_rootful out."
@@ -36,7 +38,7 @@ stop_root_docker() {
 for package in docker.io podman-docker containerd runc; do
   ! has "$package" || refuse "The package $package is in the way of docker-ce. Remove it first."
 done
-if ! has docker-ce && [ ! -e "$installing" ]; then
+if absent docker-ce; then
   if command -v dockerd > /dev/null || root_docker || [ -S /var/run/docker.sock ]; then
     refuse "This server has a Docker that is not from the package docker-ce. Remove it first."
   fi
@@ -56,7 +58,9 @@ fi
 [ "$disable_rootful" = false ] || refuse_used
 
 # Two of these at once would both run apt.
-exec 9> /run/kilatera-docker-rootless.lock
+lock=/run/kilatera-docker-rootless.lock
+(umask 077 && : >> "$lock")
+exec 9> "$lock"
 flock 9
 
 missing=
@@ -80,15 +84,18 @@ Signed-By: /etc/apt/keyrings/docker.asc
 S
     apt update
   fi
-  has docker-ce || : > "$installing"
+  has docker-ce || : > "$unfinished_install"
   # shellcheck disable=SC2086
-  apt install --no-install-recommends --no-upgrade --no-remove $missing
+  apt install --no-install-recommends --no-upgrade --no-remove $missing || {
+    ! absent docker-ce || rm -f "$unfinished_install"
+    exit 1
+  }
 fi
-# The package has started a root daemon that nobody asked for. Once it has containers, somebody uses it.
-if [ -e "$installing" ]; then
+# The package starts a root daemon that nobody asked for, unless it has containers by now.
+if [ -e "$unfinished_install" ]; then
   containers=$(root_containers)
   [ -n "$containers" ] || stop_root_docker
-  rm "$installing"
+  rm "$unfinished_install"
 fi
 
 # The root daemon loads this module; a rootless one is not allowed to.
@@ -121,10 +128,12 @@ as_user sh -euc 'mkdir -p "$HOME/.config/docker"
 f=$HOME/.config/docker/daemon.json
 [ -e "$f" ] || echo "{\"log-driver\": \"json-file\", \"log-opts\": {\"max-size\": \"10m\", \"max-file\": \"3\"}}" > "$f"'
 [ -f "$home/.config/systemd/user/docker.service" ] || as_user dockerd-rootless-setuptool.sh install --force > /dev/null
+answers() { timeout -k 5 10 runuser -u "$user" -- env -i HOME="$home" PATH=/usr/bin:/bin docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1 9>&-; }
+if as_user systemctl --user is-active -q docker.service && ! answers; then as_user systemctl --user restart docker.service; fi
 as_user systemctl --user enable --now --quiet docker.service
 
 tries=0
-until as_user timeout 5 docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; do
+until answers; do
   tries=$((tries + 1))
   if [ "$tries" -ge 60 ]; then
     journalctl --no-pager -n 20 "_SYSTEMD_USER_UNIT=docker.service" "_UID=$uid" >&2
