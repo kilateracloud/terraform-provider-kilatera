@@ -37,7 +37,7 @@ This repository holds a Terraform provider that manages Linux servers over SSH, 
 - **The Terraform format is correct:** `terraform fmt -recursive -check`, in CI job `test` and `make lint`.
 - **The libraries have no known security holes:** `make vuln`, in CI job `test`.
 - **The docs agree with the code:** `make docs` gives no difference in `docs/`, in CI job `test`.
-- **The tests on a server in a container pass:** `make test`, in CI job `server`.
+- **The tests on a server in a container pass:** `make test`, in CI job `server`, which also runs the rootless tests on Ubuntu 24.04.
 - **The shell scripts pass ShellCheck:** `make scan`, in CI job `scan` and `make lint`.
 - **The commits contain no secrets:** `make scan`, in CI job `scan` and `make lint`, and the pre-commit hook after `make hooks`.
 - **`README.md` and `CHANGELOG.md` change with what users see:** checked in review.
@@ -70,9 +70,3 @@ Obey these rules by default. If you do not, give the reason.
 - **Run each apply two times in a test.** The second apply changes nothing.
 - **Write a comment only for a reason that the code cannot show,** in one line.
 - **Report each check that did not run,** with the reason.
-
-### Could
-
-These items are optional.
-
-- Test more than one release of Ubuntu.
