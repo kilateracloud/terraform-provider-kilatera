@@ -111,6 +111,7 @@ open_new() {
   set -C
   exec 3> "$new"
   set +C
+  [ -f /proc/self/fd/3 ] || refuse_link "$1"
 }
 `
 

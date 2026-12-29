@@ -216,17 +216,16 @@ func TestAccDockerRootlessStack(t *testing.T) {
 			{
 				PreConfig: func() {
 					daemon = on(t, "pgrep -u apps -x dockerd")
-					on(t, `cat > /tmp/slow << 'S'
-while flock -n /run/kilatera-docker-rootless.lock true; do sleep 0.1; done
-pkill -STOP -u apps -x dockerd
-sleep 16
-pkill -CONT -u apps -x dockerd
+					on(t, `mv /usr/bin/docker /usr/bin/docker.real; cat > /usr/bin/docker << 'S'
+#!/bin/sh
+case $* in *info) ! pgrep -f docker-ce-rootless-extras > /dev/null || sleep 12 ;; esac
+exec /usr/bin/docker.real "$@"
 S
-nohup sh /tmp/slow > /dev/null 2>&1 &`)
+chmod 755 /usr/bin/docker`)
 				},
 				Config: strings.Replace(config, `user = "apps"`, "user = \"apps\"\n  memory_max = \"2G\"", 1),
 				Check: func(*terraform.State) error {
-					if got := on(t, "pgrep -u apps -x dockerd"); got != daemon {
+					if got := on(t, "mv /usr/bin/docker.real /usr/bin/docker; pgrep -u apps -x dockerd"); got != daemon {
 						return fmt.Errorf("a slow daemon was restarted")
 					}
 					return nil

@@ -134,10 +134,9 @@ if as_user systemctl --user is-active -q docker.service && ! answers 20 && ! ans
 fi
 as_user systemctl --user enable --now --quiet docker.service
 
-tries=0
-until answers 5; do
-  tries=$((tries + 1))
-  if [ "$tries" -ge 60 ]; then
+deadline=$(($(date +%s) + 300))
+until answers 20; do
+  if [ "$(date +%s)" -ge "$deadline" ]; then
     journalctl --no-pager -n 20 "_SYSTEMD_USER_UNIT=docker.service" "_UID=$uid" >&2
     refuse "The rootless daemon does not answer."
   fi
