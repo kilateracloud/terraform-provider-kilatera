@@ -1,2 +1,2 @@
 #!/bin/sh
-exec gitleaks git --pre-commit --staged --redact --no-banner --log-level warn .
+exec gitleaks git --pre-commit --staged --redact --ignore-gitleaks-allow --no-banner --log-level warn .
