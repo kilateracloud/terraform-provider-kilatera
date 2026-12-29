@@ -27,7 +27,7 @@ func (r *directoryResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 	resp.Schema = schema.Schema{
 		Description: "A folder. Takes over one that exists. Destroying it removes the folder only when it is empty, so data is never deleted.",
 		Attributes: map[string]schema.Attribute{
-			"path":  pathAttribute("Path of the folder. Parents that do not exist are made too."),
+			"path":  pathAttribute("Path of the folder. Parents that do not exist are made too. Writing through a symbolic link is refused."),
 			"owner": ownerAttribute(),
 			"mode":  modeAttribute("0755"),
 		},
@@ -35,7 +35,15 @@ func (r *directoryResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 }
 
 func (r *directoryResource) apply(ctx context.Context, m directoryModel, diags *diag.Diagnostics) {
-	_, err := r.remote.run(ctx, "", `mkdir -p "$1"; chown "$2" "$1"; chmod "$3" "$1"`,
+	_, err := r.remote.run(ctx, "", refuseLink+`there=$1
+while [ ! -d "$there" ]; do there=$(dirname "$there"); done
+cd "$there"
+[ "$(pwd -P)" = "$there" ] || refuse_link "$1"
+mkdir -p "$1"
+cd "$1"
+[ "$(pwd -P)" = "$1" ] || refuse_link "$1"
+chown "$2" .
+chmod "$3" .`,
 		m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString())
 	if err != nil {
 		diags.AddError("Could not make the folder "+m.Path.ValueString(), err.Error())

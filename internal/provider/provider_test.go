@@ -147,6 +147,53 @@ resource "kilatera_compose_stack" "s" {
 `, os.Getenv("KILATERA_TEST_IMAGE"), command)
 }
 
+func TestAccLinks(t *testing.T) {
+	const folder = "resource \"kilatera_directory\" \"d\" {\n  path  = \"/srv/theirs\"\n  owner = \"1000:1000\"\n}\n"
+	const victims = `cat /root/victim/f; stat -c '%u %a' /root/victim /root/victim/f`
+	for _, c := range []struct {
+		name, config, attack string
+		refused              bool
+	}{
+		{"folder", `resource "kilatera_directory" "x" {
+  path  = "${kilatera_directory.d.path}/x"
+  owner = "1000:1000"
+}`, "rmdir /srv/theirs/x; ln -s /root/victim /srv/theirs/x", true},
+		{"password", `resource "kilatera_password" "x" { path = "${kilatera_directory.d.path}/x" }`, "ln -sf /root/victim/f /srv/theirs/x", true},
+		{"file", `resource "kilatera_file" "x" {
+  path    = "${kilatera_directory.d.path}/x"
+  content = "text"
+}`, "ln -sf /root/victim/f /srv/theirs/x", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			on(t, "mkdir -m 700 /root/victim; echo secret > /root/victim/f; chmod 600 /root/victim/f")
+			t.Cleanup(func() { on(t, "rm -rf /root/victim /srv/theirs") })
+			steps := []resource.TestStep{
+				{Config: sshRoot(folder + c.config)},
+				{
+					PreConfig:    func() { on(t, c.attack) },
+					RefreshState: true, ExpectNonEmptyPlan: true,
+					Check: func(s *terraform.State) error {
+						if strings.Contains(s.String(), "secret") {
+							return fmt.Errorf("the file behind the link is in the state")
+						}
+						return nil
+					},
+				},
+				{Config: sshRoot(folder + c.config)},
+			}
+			if c.refused {
+				steps[2].ExpectError = regexp.MustCompile(`symbolic\s+link`)
+			}
+			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps, CheckDestroy: func(*terraform.State) error {
+				if got := on(t, victims); got != "secret\n0 700\n0 600" {
+					return fmt.Errorf("something behind the link changed: %q", got)
+				}
+				return nil
+			}})
+		})
+	}
+}
+
 func TestAccComposeStack(t *testing.T) {
 	running := func(*terraform.State) error {
 		if got := on(t, "docker ps -q --filter label=com.docker.compose.project=stack | wc -l"); got != "1" {

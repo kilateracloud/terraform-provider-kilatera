@@ -28,7 +28,7 @@ func (r *fileResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 	resp.Schema = schema.Schema{
 		Description: "A text file. Its content is in the state, so never put a secret in it; use kilatera_password.",
 		Attributes: map[string]schema.Attribute{
-			"path":    pathAttribute("Path of the file. Its folder must exist."),
+			"path":    pathAttribute("Path of the file. Its folder must exist. Writing through a symbolic link is refused."),
 			"content": schema.StringAttribute{Required: true, Description: "Text of the file."},
 			"owner":   ownerAttribute(),
 			"mode":    modeAttribute("0644"),
@@ -83,7 +83,9 @@ func (r *fileResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		err = errors.New("it is not a file")
 	}
 	if err == nil {
-		content, err = r.remote.run(ctx, "", `cat "$1"`, m.Path.ValueString())
+		// Behind a link counts as empty, so no other file ends up in the state.
+		content, err = r.remote.run(ctx, "", `exec 3< "$1"
+[ "$(readlink /proc/self/fd/3)" != "$1" ] || cat <&3`, m.Path.ValueString())
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Could not read "+m.Path.ValueString(), err.Error())

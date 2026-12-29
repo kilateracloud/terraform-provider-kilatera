@@ -24,7 +24,7 @@ resource "kilatera_directory" "app" {
 
 ### Required
 
-- `path` (String) Path of the folder. Parents that do not exist are made too.
+- `path` (String) Path of the folder. Parents that do not exist are made too. Writing through a symbolic link is refused.
 
 ### Optional
 

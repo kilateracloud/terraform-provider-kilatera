@@ -25,7 +25,7 @@ resource "kilatera_password" "app" {
 
 ### Required
 
-- `path` (String) Path of the file. Its folder must exist.
+- `path` (String) Path of the file. Its folder must exist. Writing through a symbolic link is refused.
 
 ### Optional
 

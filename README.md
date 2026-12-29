@@ -91,7 +91,7 @@ Terraform then uses that build and skips `terraform init` for this provider. Rem
 
 **On the server**
 
-- `sh` and `stat`. A stack also needs Docker with the Compose plugin.
+- `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`. A stack also needs Docker with the Compose plugin.
 - A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
 - For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`.
 

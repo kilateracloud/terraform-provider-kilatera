@@ -29,7 +29,7 @@ func (r *passwordResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 	resp.Schema = schema.Schema{
 		Description: "A file with a random password of 64 hex digits, made on the server. The password never leaves it, so it is not in the plan, the state or a log. Keeps the password of a file that exists.",
 		Attributes: map[string]schema.Attribute{
-			"path":     pathAttribute("Path of the file. Its folder must exist."),
+			"path":     pathAttribute("Path of the file. Its folder must exist. Writing through a symbolic link is refused."),
 			"owner":    ownerAttribute(),
 			"mode":     modeAttribute("0400"),
 			"rotation": schema.StringAttribute{Optional: true, Description: "Any text, such as a date. Another text makes a new password."},
@@ -43,18 +43,17 @@ func (r *passwordResource) apply(ctx context.Context, m *passwordModel, renew bo
 	if renew {
 		keep = "renew"
 	}
-	_, err := r.remote.run(ctx, "", `umask 077
-if [ ! -s "$1" ] || [ "$4" = renew ]; then
-  new=$(mktemp "$1.XXXXXX")
-  trap 'rm -f "$new"' EXIT
-  head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$new"
-  [ "$(wc -c < "$new")" -eq 64 ]
-  chown "$2" "$new"
-  chmod "$3" "$new"
-  mv -f "$new" "$1"
+	_, err := r.remote.run(ctx, "", openNew+`if [ ! -s "$1" ] || [ "$4" = renew ]; then
+  open_new "$1"
+  head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' >&3
+  [ "$(wc -c < /proc/self/fd/3)" -eq 64 ]
+else
+  exec 3< "$1"
+  check_opened "$1"
 fi
-chown "$2" "$1"
-chmod "$3" "$1"`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), keep)
+chown "$2" /proc/self/fd/3
+chmod "$3" /proc/self/fd/3
+[ -z "${new:-}" ] || mv -fT "$new" "$1"`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), keep)
 	var info pathInfo
 	if err == nil {
 		info, err = r.remote.stat(ctx, m.Path.ValueString())

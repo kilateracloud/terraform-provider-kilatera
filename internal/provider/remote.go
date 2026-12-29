@@ -89,15 +89,29 @@ stat -L -c '%u:%g
 	return pathInfo{f[0], f[1], strings.Repeat("0", max(0, 4-len(f[2]))) + f[2], f[3]}, nil
 }
 
+const refuseLink = `refuse_link() { echo "$1 goes through a symbolic link. Use the real path." >&2; exit 1; }
+`
+
+// The owner of a folder can swap a file in it for a link, so only the opened file (number 3) is safe to change.
+const openNew = refuseLink + `check_opened() { [ "$(readlink /proc/self/fd/3)" = "$1" ] || refuse_link "$1"; }
+open_new() {
+  umask 077
+  new=$(mktemp -u "$1.XXXXXX")
+  trap 'rm -f "$new"' EXIT
+  set -C
+  exec 3> "$new"
+  set +C
+  check_opened "$new"
+}
+`
+
 // writeFile replaces a file in one step, so a reader never sees half of it.
 func (r *remote) writeFile(ctx context.Context, path, content, owner, mode string) error {
-	_, err := r.run(ctx, content, `umask 077
-[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
-new=$(mktemp "$1.XXXXXX")
-trap 'rm -f "$new"' EXIT
-cat > "$new"
-chown "$2" "$new"
-chmod "$3" "$new"
-mv -f "$new" "$1"`, path, owner, mode)
+	_, err := r.run(ctx, content, openNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
+open_new "$1"
+cat >&3
+chown "$2" /proc/self/fd/3
+chmod "$3" /proc/self/fd/3
+mv -fT "$new" "$1"`, path, owner, mode)
 	return err
 }
