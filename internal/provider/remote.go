@@ -89,19 +89,28 @@ stat -L -c '%u:%g
 	return pathInfo{f[0], f[1], strings.Repeat("0", max(0, 4-len(f[2]))) + f[2], f[3]}, nil
 }
 
-const refuseLink = `refuse_link() { echo "$1 goes through a symbolic link. Use the real path." >&2; exit 1; }
+const inParent = `refuse_link() { echo "$1 goes through a symbolic link. Use the real path." >&2; exit 1; }
+enter_parent() {
+  cd "$(dirname "$1")"
+  [ "$(pwd -P)" = "$(dirname "$1")" ] || refuse_link "$1"
+  name=./$(basename "$1")
+}
 `
 
+const removeFile = inParent + `[ -d "$(dirname "$1")" ] || exit 0
+enter_parent "$1"
+rm -f "$name"`
+
 // The owner of a folder can swap a file in it for a link, so only the opened file (number 3) is safe to change.
-const openNew = refuseLink + `check_opened() { [ "$(readlink /proc/self/fd/3)" = "$1" ] || refuse_link "$1"; }
+const openNew = inParent + `check_opened() { [ "$(readlink /proc/self/fd/3)" = "$1" ] || refuse_link "$1"; }
 open_new() {
+  enter_parent "$1"
   umask 077
-  new=$(mktemp -u "$1.XXXXXX")
+  new=$(mktemp -u "$name.XXXXXX")
   trap 'rm -f "$new"' EXIT
   set -C
   exec 3> "$new"
   set +C
-  check_opened "$new"
 }
 `
 
@@ -112,6 +121,6 @@ open_new "$1"
 cat >&3
 chown "$2" /proc/self/fd/3
 chmod "$3" /proc/self/fd/3
-mv -fT "$new" "$1"`, path, owner, mode)
+mv -fT "$new" "$name"`, path, owner, mode)
 	return err
 }

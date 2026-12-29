@@ -194,6 +194,48 @@ func TestAccLinks(t *testing.T) {
 	}
 }
 
+func TestAccLinkedParent(t *testing.T) {
+	const folders = `resource "kilatera_directory" "d" {
+  path  = "/srv/theirs"
+  owner = "1000:1000"
+}
+resource "kilatera_directory" "sub" { path = "${kilatera_directory.d.path}/sub" }
+`
+	for name, config := range map[string]string{
+		"folder":   `resource "kilatera_directory" "x" { path = "${kilatera_directory.sub.path}/folder" }`,
+		"password": `resource "kilatera_password" "x" { path = "${kilatera_directory.sub.path}/file" }`,
+		"file": `resource "kilatera_file" "x" {
+  path    = "${kilatera_directory.sub.path}/file"
+  content = "text"
+}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			on(t, "mkdir -p /root/victim/folder; echo secret > /root/victim/file")
+			t.Cleanup(func() { on(t, "rm -rf /root/victim /srv/theirs") })
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				CheckDestroy: func(*terraform.State) error {
+					if got := on(t, "ls /root/victim; cat /root/victim/file"); got != "file\nfolder\nsecret" {
+						return fmt.Errorf("something behind the link is gone: %q", got)
+					}
+					return nil
+				},
+				Steps: []resource.TestStep{
+					{Config: sshRoot(folders + config)},
+					{
+						PreConfig: func() { on(t, "mv /srv/theirs/sub /srv/theirs/away; ln -s /root/victim /srv/theirs/sub") },
+						Config:    sshRoot(folders + config), Destroy: true, ExpectError: regexp.MustCompile(`symbolic\s+link`),
+					},
+					{
+						PreConfig: func() { on(t, "rm /srv/theirs/sub; mv /srv/theirs/away /srv/theirs/sub") },
+						Config:    sshRoot(folders + config),
+					},
+				},
+			})
+		})
+	}
+}
+
 func TestAccComposeStack(t *testing.T) {
 	running := func(*terraform.State) error {
 		if got := on(t, "docker ps -q --filter label=com.docker.compose.project=stack | wc -l"); got != "1" {

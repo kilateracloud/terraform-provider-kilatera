@@ -35,7 +35,7 @@ func (r *directoryResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 }
 
 func (r *directoryResource) apply(ctx context.Context, m directoryModel, diags *diag.Diagnostics) {
-	_, err := r.remote.run(ctx, "", refuseLink+`there=$1
+	_, err := r.remote.run(ctx, "", inParent+`there=$1
 while [ ! -d "$there" ]; do there=$(dirname "$there"); done
 cd "$there"
 [ "$(pwd -P)" = "$there" ] || refuse_link "$1"
@@ -102,8 +102,9 @@ func (r *directoryResource) Delete(ctx context.Context, req resource.DeleteReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	out, err := r.remote.run(ctx, "", `[ -d "$1" ] || exit 0
-if [ -n "$(ls -A "$1")" ]; then echo kept; else rmdir "$1"; fi`, m.Path.ValueString())
+	out, err := r.remote.run(ctx, "", inParent+`[ -d "$1" ] || exit 0
+enter_parent "$1"
+if [ -n "$(ls -A "$name")" ]; then echo kept; else rmdir "$name"; fi`, m.Path.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Could not remove the folder "+m.Path.ValueString(), err.Error())
 	} else if out != "" {

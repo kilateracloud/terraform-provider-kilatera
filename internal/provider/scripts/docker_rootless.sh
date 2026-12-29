@@ -91,7 +91,7 @@ S
     exit 1
   }
 fi
-# The package starts a root daemon that nobody asked for, unless it has containers by now.
+# Nobody asked for the root daemon that the package starts, so it goes off unless it is already in use.
 if [ -e "$unfinished_install" ]; then
   containers=$(root_containers)
   [ -n "$containers" ] || stop_root_docker
@@ -128,12 +128,14 @@ as_user sh -euc 'mkdir -p "$HOME/.config/docker"
 f=$HOME/.config/docker/daemon.json
 [ -e "$f" ] || echo "{\"log-driver\": \"json-file\", \"log-opts\": {\"max-size\": \"10m\", \"max-file\": \"3\"}}" > "$f"'
 [ -f "$home/.config/systemd/user/docker.service" ] || as_user dockerd-rootless-setuptool.sh install --force > /dev/null
-answers() { timeout -k 5 10 runuser -u "$user" -- env -i HOME="$home" PATH=/usr/bin:/bin docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1 9>&-; }
-if as_user systemctl --user is-active -q docker.service && ! answers; then as_user systemctl --user restart docker.service; fi
+answers() { timeout -k 5 "$1" runuser -u "$user" -- env -i HOME="$home" PATH=/usr/bin:/bin docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1 9>&-; }
+if as_user systemctl --user is-active -q docker.service && ! answers 20 && ! answers 20 && ! answers 20; then
+  as_user systemctl --user restart docker.service
+fi
 as_user systemctl --user enable --now --quiet docker.service
 
 tries=0
-until answers; do
+until answers 5; do
   tries=$((tries + 1))
   if [ "$tries" -ge 60 ]; then
     journalctl --no-pager -n 20 "_SYSTEMD_USER_UNIT=docker.service" "_UID=$uid" >&2

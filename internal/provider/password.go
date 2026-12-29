@@ -53,7 +53,7 @@ else
 fi
 chown "$2" /proc/self/fd/3
 chmod "$3" /proc/self/fd/3
-[ -z "${new:-}" ] || mv -fT "$new" "$1"`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), keep)
+[ -z "${new:-}" ] || mv -fT "$new" "$name"`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), keep)
 	var info pathInfo
 	if err == nil {
 		info, err = r.remote.stat(ctx, m.Path.ValueString())
@@ -118,7 +118,7 @@ func (r *passwordResource) Delete(ctx context.Context, req resource.DeleteReques
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := r.remote.run(ctx, "", `rm -f "$1"`, m.Path.ValueString()); err != nil {
+	if _, err := r.remote.run(ctx, "", removeFile, m.Path.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Could not remove "+m.Path.ValueString(), err.Error())
 	}
 }

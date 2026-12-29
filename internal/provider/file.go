@@ -101,7 +101,7 @@ func (r *fileResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := r.remote.run(ctx, "", `rm -f "$1"`, m.Path.ValueString()); err != nil {
+	if _, err := r.remote.run(ctx, "", removeFile, m.Path.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Could not remove "+m.Path.ValueString(), err.Error())
 	}
 }

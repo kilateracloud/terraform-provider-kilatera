@@ -204,6 +204,7 @@ func TestAccDockerRootlessStack(t *testing.T) {
 	}
 	config := hosted("kilatera_docker_rootless.r.docker_host")
 	theirs := strings.Replace(config, `{ path = "/srv/stack" }`, "{\n  path  = \"/srv/stack\"\n  owner = \"${kilatera_docker_rootless.r.uid}:0\"\n}", 1)
+	var daemon string
 	const all = `docker ps -aq --filter label=com.docker.compose.project=stack | wc -l`
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
@@ -212,6 +213,25 @@ func TestAccDockerRootlessStack(t *testing.T) {
 			{Config: hosted(`"tcp://10.0.0.1:2375"`), ExpectError: regexp.MustCompile("must be a socket")},
 			{Config: direct(rootless("apps", ""))},
 			{PreConfig: func() { loadImage(t, rootlessDocker) }, Config: config, Check: expectOn(t, rootlessDocker+count, "1")},
+			{
+				PreConfig: func() {
+					daemon = on(t, "pgrep -u apps -x dockerd")
+					on(t, `cat > /tmp/slow << 'S'
+while flock -n /run/kilatera-docker-rootless.lock true; do sleep 0.1; done
+pkill -STOP -u apps -x dockerd
+sleep 16
+pkill -CONT -u apps -x dockerd
+S
+nohup sh /tmp/slow > /dev/null 2>&1 &`)
+				},
+				Config: strings.Replace(config, `user = "apps"`, "user = \"apps\"\n  memory_max = \"2G\"", 1),
+				Check: func(*terraform.State) error {
+					if got := on(t, "pgrep -u apps -x dockerd"); got != daemon {
+						return fmt.Errorf("a slow daemon was restarted")
+					}
+					return nil
+				},
+			},
 			{PreConfig: func() { on(t, rootlessDocker+"cd /srv/stack && docker compose stop -t 1 2> /dev/null") }, Config: config, Check: expectOn(t, rootlessDocker+count, "1")},
 			{
 				PreConfig: func() {
@@ -257,7 +277,7 @@ runuser -u apps -- ln -sf /var/run/docker.sock /run/user/$u/docker.sock`)
 				PreConfig: func() {
 					on(t, `mkdir -p /srv/real/stack; chmod 755 /srv/real; ln -s real /srv/link`)
 				},
-				Config: strings.ReplaceAll(config, "/srv/stack", "/srv/link/stack"), ExpectError: regexp.MustCompile(`symbolic\s+link`),
+				Config: strings.Replace(config, "kilatera_directory.s.path", `"/srv/link/stack"`, 1), ExpectError: regexp.MustCompile(`For\s+a\s+rootless\s+daemon`),
 			},
 			{PreConfig: func() { on(t, "rm -r /srv/link /srv/real") }, Config: config},
 			{
