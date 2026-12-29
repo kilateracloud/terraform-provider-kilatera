@@ -1,0 +1,6 @@
+terraform-provider-kilatera
+/dist/
+.terraform/
+*.tfstate*
+.DS_Store
+.terraform.lock.hcl

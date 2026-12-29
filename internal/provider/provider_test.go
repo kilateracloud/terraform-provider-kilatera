@@ -1,0 +1,175 @@
+package provider
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+)
+
+var factories = map[string]func() (tfprotov6.ProviderServer, error){
+	"kilatera": providerserver.NewProtocol6WithError(New("test")()),
+}
+
+func TestQuote(t *testing.T) {
+	r := &remote{command: []string{"sh", "-c"}, ssh: true, slots: make(chan struct{}, 1)}
+	want := `it's $HOME "x"` + "\n; rm *"
+	got, err := r.run(context.Background(), "in", `cat; printf %s "$1"`, want)
+	if err != nil || got != "in"+want {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// on runs a script in the test server, which tests/run.sh starts.
+func on(t *testing.T, script string) string {
+	t.Helper()
+	out, err := newRemote("", []string{"docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(context.Background(), "", script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func sshRoot(config string) string {
+	return `provider "kilatera" { host = "test-server" }` + "\n" + config
+}
+
+func sshSudo(config string) string {
+	return `provider "kilatera" {
+  host = "test-sudo"
+  sudo = true
+}
+` + config
+}
+
+func files(rotation, content string) string {
+	return fmt.Sprintf(`
+resource "kilatera_directory" "d" {
+  path  = "/srv/test/deep"
+  owner = "70:70"
+  mode  = "0750"
+}
+resource "kilatera_file" "f" {
+  path    = "${kilatera_directory.d.path}/f.txt"
+  content = %q
+  mode    = "0640"
+}
+resource "kilatera_password" "p" {
+  path     = "${kilatera_directory.d.path}/p"
+  rotation = %q
+}
+data "kilatera_path" "none" { path = "/srv/none" }
+output "none" { value = data.kilatera_path.none.exists }
+`, content, rotation)
+}
+
+func TestAccFiles(t *testing.T) {
+	var password string
+	secret := func(s *terraform.State) error {
+		password = on(t, "cat /srv/test/deep/p")
+		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(password) {
+			return fmt.Errorf("the password has another form")
+		}
+		if strings.Contains(s.String(), password) {
+			return fmt.Errorf("the password is in the state")
+		}
+		return nil
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy: func(*terraform.State) error {
+			if got := on(t, "ls /srv/test/deep"); got != "data" {
+				return fmt.Errorf("left after destroy: %q", got)
+			}
+			on(t, "rm -r /srv/test")
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{Config: sshSudo(files("1", "it's $1\n")), Check: resource.ComposeTestCheckFunc(secret,
+				resource.TestCheckOutput("none", "false"),
+				func(*terraform.State) error {
+					if got := on(t, `cat /srv/test/deep/f.txt; stat -c '%u:%g %a' /srv/test/deep /srv/test/deep/f.txt /srv/test/deep/p`); got != "it's $1\n70:70 750\n0:0 640\n0:0 400" {
+						return fmt.Errorf("got %q", got)
+					}
+					return nil
+				})},
+			{ResourceName: "kilatera_file.f", ImportState: true, ImportStateId: "/srv/test/deep/f.txt", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
+			{
+				PreConfig: func() {
+					on(t, "echo changed > /srv/test/deep/f.txt; chmod 777 /srv/test/deep; touch /srv/test/deep/data")
+				},
+				Config: sshSudo(files("1", "it's $1\n")),
+				Check: func(*terraform.State) error {
+					if got := on(t, "cat /srv/test/deep/f.txt; stat -c %a /srv/test/deep; cat /srv/test/deep/p"); got != "it's $1\n750\n"+password {
+						return fmt.Errorf("drift was not repaired, or the password changed")
+					}
+					return nil
+				},
+			},
+			{Config: sshSudo(`resource "kilatera_directory" "bad" { path = "/srv/../etc" }`), ExpectError: regexp.MustCompile("absolute path")},
+			{Config: sshSudo(files("2", "it's $1\n")), Check: func(s *terraform.State) error {
+				old := password
+				if err := secret(s); err != nil {
+					return err
+				}
+				if old == password {
+					return fmt.Errorf("the password is still the old one")
+				}
+				return nil
+			}},
+		},
+	})
+}
+
+func stack(command string) string {
+	return fmt.Sprintf(`
+resource "kilatera_directory" "s" { path = "/srv/stack" }
+resource "kilatera_compose_stack" "s" {
+  directory    = kilatera_directory.s.path
+  wait_seconds = 20
+  content      = <<-Y
+    name: stack
+    services:
+      one:
+        image: %s
+        init: true
+        entrypoint: [sh, -c]
+        command: ["%s"]
+  Y
+}
+`, os.Getenv("KILATERA_TEST_IMAGE"), command)
+}
+
+func TestAccComposeStack(t *testing.T) {
+	running := func(*terraform.State) error {
+		if got := on(t, "docker ps -q --filter label=com.docker.compose.project=stack | wc -l"); got != "1" {
+			return fmt.Errorf("%s containers run", got)
+		}
+		return nil
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy: func(*terraform.State) error {
+			if got := on(t, "docker ps -aq --filter label=com.docker.compose.project=stack; ls /srv"); strings.Contains(got, "stack") || strings.Contains(got, "\n") {
+				return fmt.Errorf("left after destroy: %q", got)
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{Config: sshRoot(stack("sleep 1000")), Check: running},
+			{PreConfig: func() { on(t, "cd /srv/stack && docker compose stop -t 1 2> /dev/null") }, Config: sshRoot(stack("sleep 1000")), Check: running},
+			{PreConfig: func() { on(t, "cd /srv/stack && docker compose down -t 1 2> /dev/null") }, Config: sshRoot(stack("sleep 1000")), Check: running},
+			{Config: sshRoot(stack("echo broken-on-purpose; exit 3")), ExpectError: regexp.MustCompile("broken-on-purpose")},
+			{Config: sshRoot(stack("sleep 1001")), Check: running},
+			{Config: sshRoot(strings.Replace(stack("sleep 1001"), "services:", "servicez:", 1)), ExpectError: regexp.MustCompile("servicez")},
+			{Config: sshRoot(stack("sleep 1001")), PlanOnly: true},
+		},
+	})
+}

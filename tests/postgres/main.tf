@@ -1,0 +1,35 @@
+terraform {
+  required_providers {
+    kilatera = { source = "nandahadymulya/kilatera" }
+  }
+}
+
+provider "kilatera" {
+  host = "test-server"
+}
+
+variable "image" {
+  type    = string
+  default = null
+}
+
+variable "databases" {
+  type = map(object({ owner = string, connection_limit = optional(number, 25) }))
+  default = {
+    a_db = { owner = "a_usdb" }
+    b_db = { owner = "b_usdb", connection_limit = 7 }
+  }
+}
+
+variable "rotation" {
+  type    = string
+  default = null
+}
+
+module "postgres" {
+  source = "../../modules/postgres"
+
+  image             = coalesce(var.image, "postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325")
+  databases         = var.databases
+  password_rotation = var.rotation
+}

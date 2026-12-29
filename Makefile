@@ -1,0 +1,27 @@
+.PHONY: help hooks fmt lint vuln docs test
+help: ## Show this list
+	@grep -E '^[a-z]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | expand -t 10
+
+hooks: ## Check for secrets before every commit
+	git config core.hooksPath .githooks
+
+fmt: ## Format Go and Terraform
+	gofmt -l -w .
+	terraform fmt -recursive
+
+lint: ## Check the code, without a server
+	golangci-lint run
+	terraform fmt -recursive -check
+	shellcheck .githooks/pre-commit tests/run.sh modules/postgres/scripts/*.sh
+	gitleaks git --redact --no-banner --log-level warn .
+
+vuln: ## Look for known security holes in the libraries
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+docs: ## Write docs/ from the code and examples/
+	go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@v0.25.0 generate --provider-name kilatera
+
+test: ## Run every test on a server in a container; needs Docker
+	$(MAKE) -j2 test-provider test-postgres
+test-%:
+	tests/run.sh $*
