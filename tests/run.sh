@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Usage: run.sh [provider|postgres|rootless|rootless-stack|rootless-postgres]. Runs the tests on a server in a container, over a real SSH connection.
+# Usage: run.sh provider|postgres|rootless|rootless-stack|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection.
 # shellcheck disable=SC2016
 set -euo pipefail
+part="${1:-}"
+case "${part}" in
+  provider | postgres | rootless | rootless-stack | rootless-postgres) ;;
+  *) sed -n 2p "$0" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
-
-part="${1:-all}"
 name="terraform-provider-kilatera-test-${part}"
 dir="$(mktemp -d)"
 trap 'docker rm -fv "${name}" > /dev/null 2>&1 || true; docker image rm "${name}:local" > /dev/null 2>&1 || true; rm -rf "${dir}"' EXIT
@@ -79,7 +82,7 @@ acceptance() {
 }
 if [ "${part}" = rootless ] || [ "${part}" = rootless-stack ]; then
   echo "== ${part}"
-  test=TestAccDockerRootless
+  test='TestAccDockerRootless(Refuses)?'
   [ "${part}" = rootless ] || test=TestAccDockerRootlessStack
   docker image inspect "${image}" > /dev/null 2>&1 || docker pull -q "${image}" > /dev/null
   KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run "^${test}\$"
@@ -98,11 +101,11 @@ if [ "${part}" != rootless-postgres ]; then
   load_images
 fi
 
-if [ "${part}" = provider ] || [ "${part}" = all ]; then
+if [ "${part}" = provider ]; then
   echo "== provider"
   acceptance -skip TestAccDockerRootless
+  exit
 fi
-if [ "${part}" = provider ]; then exit; fi
 
 echo "== modules/postgres"
 platform="$(go env GOOS)_$(go env GOARCH)"

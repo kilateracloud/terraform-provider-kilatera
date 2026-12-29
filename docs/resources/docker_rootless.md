@@ -43,7 +43,7 @@ resource "kilatera_compose_stack" "web" {
 
 ### Required
 
-- `user` (String) User that runs the daemon. Made when it does not exist, without a password or a login shell. One with sudo or docker rights is refused.
+- `user` (String) User that runs the daemon. Made when it does not exist, without a password or a login shell. One with rights as strong as root, such as sudo or the group docker, is refused.
 
 ### Optional
 

@@ -126,7 +126,7 @@ variable "password_rotation" {
 }
 
 variable "rootless" {
-  description = "The kilatera_docker_rootless resource whose daemon runs Postgres. Null uses Docker as root. Choose before the first apply: the files of one do not fit the other."
+  description = "The kilatera_docker_rootless resource whose daemon runs Postgres. Null uses Docker as root. Choose before the first apply: the files of one, or of another user, do not fit the other."
   type = object({
     docker_host  = string
     subuid_start = number

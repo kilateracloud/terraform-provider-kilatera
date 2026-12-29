@@ -51,9 +51,10 @@ module "postgres" {
 }
 ```
 
-- Choose it **before the first apply**. The files of one kind of daemon do not fit the other: to move, start in an empty `directory` and [restore](#restore) a dump.
+- Choose it **before the first apply**. The files of one kind of daemon do not fit the other: to move, start in an empty `directory` and [restore](#restore) a dump. The same goes for another `user` of the rootless daemon.
 - With offsite copies, make the user first: `terraform apply -target=kilatera_docker_rootless.apps`. Then the owner of `rclone.conf` is `subuid_start + 69` and `subgid_start + 69` of that resource, instead of `70:70`. The plan names it when it is wrong.
 - Every `docker` command on this page needs the daemon's address first, as root: `export DOCKER_HOST=unix:///run/user/$(id -u apps)/docker.sock`.
+- `directory` and the folders above it must belong to root, and nobody else may write there.
 - An application joins the networks only when it runs on the same daemon.
 
 ## Connecting an application

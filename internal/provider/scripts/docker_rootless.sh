@@ -3,6 +3,8 @@
 set -eu
 user=$1 memory=$2 swap=$3 disable_rootful=$4
 root_socket=unix:///var/run/docker.sock
+# Is there from the installation until its root daemon is off, also when an apply stops halfway.
+installing=/var/lib/kilatera-docker-rootless.installing
 
 refuse() { echo "$1" >&2; exit 1; }
 has() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null)" = installed ]; }
@@ -13,6 +15,12 @@ put() {
   [ "$(cat "$1" 2> /dev/null)" = "$text" ] || { mkdir -p "$(dirname "$1")"; printf '%s\n' "$text" > "$1"; chmod 0644 "$1"; }
 }
 root_docker() { systemctl is-active -q docker.service docker.socket; }
+# Fails when the daemon does not answer, so that it is not taken for an empty one.
+root_containers() { ! root_docker || docker -H "$root_socket" ps -aq; }
+refuse_used() {
+  containers=$(root_containers)
+  [ -z "$containers" ] || refuse "The root daemon still has containers, so it is not stopped. Remove them, or leave disable_rootful out."
+}
 stop_root_docker() {
   systemctl disable --now --quiet docker.socket docker.service
   pgrep -u 0 containerd-shim > /dev/null || systemctl disable --now --quiet containerd.service
@@ -25,32 +33,32 @@ stop_root_docker() {
 . /etc/os-release
 [ "$ID" = ubuntu ] || refuse "Only Ubuntu is supported, and this server runs $ID."
 [ -d /run/systemd/system ] || refuse "The server does not run systemd."
-for package in docker.io podman-docker; do
+for package in docker.io podman-docker containerd runc; do
   ! has "$package" || refuse "The package $package is in the way of docker-ce. Remove it first."
 done
+if ! has docker-ce && [ ! -e "$installing" ]; then
+  if command -v dockerd > /dev/null || root_docker || [ -S /var/run/docker.sock ]; then
+    refuse "This server has a Docker that is not from the package docker-ce. Remove it first."
+  fi
+fi
 if id "$user" > /dev/null 2>&1; then
   [ "$(id -u "$user")" -ge 1000 ] || refuse "$user is a system account."
   for file in /etc/subuid /etc/subgid; do
     grep -q "^$user:" "$file" || refuse "$user has no range in $file, which rootless Docker needs."
   done
   for group in $(id -nG "$user"); do
-    case $group in root | sudo | admin | docker) refuse "$user must not have root rights, and it is in the group $group." ;; esac
+    case $group in root | sudo | admin | docker | lxd | incus-admin | libvirt | disk) refuse "$user must not have root rights, and it is in the group $group." ;; esac
   done
   if command -v sudo > /dev/null && LC_ALL=C sudo -n -l -U "$user" | grep -q 'may run the following'; then
     refuse "$user must not have root rights, and sudo gives it some."
   fi
 fi
-if [ "$disable_rootful" = true ] && root_docker; then
-  containers=$(docker -H "$root_socket" ps -aq)
-  [ -z "$containers" ] || refuse "The root daemon still has containers, so it is not stopped. Remove them, or leave disable_rootful out."
-fi
+[ "$disable_rootful" = false ] || refuse_used
 
 # Two of these at once would both run apt.
-exec 9> /run/lock/kilatera-docker-rootless
+exec 9> /run/kilatera-docker-rootless.lock
 flock 9
 
-fresh=true
-! has docker-ce || fresh=false
 missing=
 for package in docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras uidmap dbus-user-session slirp4netns iproute2 iptables; do
   has "$package" || missing="$missing $package"
@@ -60,7 +68,7 @@ if [ -n "$missing" ]; then
   if ! apt-cache policy docker-ce | grep -q 'Candidate: [0-9]'; then
     apt install --no-install-recommends ca-certificates curl
     mkdir -p /etc/apt/keyrings
-    curl -fsSL --retry 3 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+    curl -fsSL --proto '=https' --retry 3 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
     chmod 0644 /etc/apt/keyrings/docker.asc
     put /etc/apt/sources.list.d/docker.sources << S
 Types: deb
@@ -72,10 +80,15 @@ Signed-By: /etc/apt/keyrings/docker.asc
 S
     apt update
   fi
+  has docker-ce || : > "$installing"
   # shellcheck disable=SC2086
-  apt install --no-install-recommends --no-upgrade $missing
-  # The package has just started a root daemon that nobody asked for.
-  [ "$fresh" = false ] || stop_root_docker
+  apt install --no-install-recommends --no-upgrade --no-remove $missing
+fi
+# The package has started a root daemon that nobody asked for. Once it has containers, somebody uses it.
+if [ -e "$installing" ]; then
+  containers=$(root_containers)
+  [ -n "$containers" ] || stop_root_docker
+  rm "$installing"
 fi
 
 # The root daemon loads this module; a rootless one is not allowed to.
@@ -101,7 +114,7 @@ loginctl enable-linger "$user"
 systemctl start "user@$uid.service"
 
 as_user() {
-  (cd / && runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@")
+  (cd / && runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@") 9>&-
 }
 # shellcheck disable=SC2016
 as_user sh -euc 'mkdir -p "$HOME/.config/docker"
@@ -111,7 +124,7 @@ f=$HOME/.config/docker/daemon.json
 as_user systemctl --user enable --now --quiet docker.service
 
 tries=0
-until docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; do
+until as_user timeout 5 docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; do
   tries=$((tries + 1))
   if [ "$tries" -ge 60 ]; then
     journalctl --no-pager -n 20 "_SYSTEMD_USER_UNIT=docker.service" "_UID=$uid" >&2
@@ -120,4 +133,7 @@ until docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; do
   sleep 1
 done
 
-if [ "$disable_rootful" = true ]; then stop_root_docker; fi
+if [ "$disable_rootful" = true ]; then
+  refuse_used
+  stop_root_docker
+fi

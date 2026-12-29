@@ -58,7 +58,7 @@ func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequ
 		Attributes: map[string]schema.Attribute{
 			"user": schema.StringAttribute{
 				Required:      true,
-				Description:   "User that runs the daemon. Made when it does not exist, without a password or a login shell. One with sudo or docker rights is refused.",
+				Description:   "User that runs the daemon. Made when it does not exist, without a password or a login shell. One with rights as strong as root, such as sudo or the group docker, is refused.",
 				Validators:    []validator.String{matches(`^[a-z_][a-z0-9_-]{0,31}$`, "a Linux user name")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
@@ -116,7 +116,7 @@ uid=$(id -u "$1" 2> /dev/null) || exit 44
 home=$(getent passwd "$1" | cut -d: -f6)
 running=false
 if [ -e "/var/lib/systemd/linger/$1" ] && [ -e "$home/.config/systemd/user/default.target.wants/docker.service" ] &&
-  docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; then running=true; fi
+  timeout 20 runuser -u "$1" -- env HOME="$home" docker -H "unix:///run/user/$uid/docker.sock" info > /dev/null 2>&1; then running=true; fi
 rootful=false
 ! systemctl is-active -q docker.service docker.socket || rootful=true
 limit() { v=$(sed -n "s/^$1=//p" "/etc/systemd/system/user-$uid.slice.d/kilatera.conf" 2> /dev/null || true); echo "${v:-infinity}"; }
