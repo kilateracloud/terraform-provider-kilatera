@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         part: [provider, postgres, rootless, rootless-stack, rootless-postgres]
     steps:

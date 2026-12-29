@@ -37,7 +37,7 @@ func direct(config string) string {
 
 func loadImage(t *testing.T, daemon string) {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", `docker save "$1" | docker exec -i "$2" sh -c "$3 docker load -q > /dev/null; docker tag ${1##*@} $4"`,
+	cmd := exec.Command("sh", "-c", `docker save "$1" | docker exec -i "$2" sh -euc "$3"' loaded="$(docker load -q)"; docker tag "${loaded##* }" "$0"' "$4"`,
 		"sh", os.Getenv("KILATERA_TEST_IMAGE_FROM"), os.Getenv("KILATERA_TEST_CONTAINER"), daemon, os.Getenv("KILATERA_TEST_IMAGE"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)

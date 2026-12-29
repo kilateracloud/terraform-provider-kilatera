@@ -92,7 +92,7 @@ fi
 load_images() {
   for i in "${old}" "${image}" "${rclone}"; do
     docker image inspect "${i}" > /dev/null 2>&1 || docker pull -q "${i}" > /dev/null
-    docker save "${i}" | on 'docker load -q > /dev/null; docker tag "$0" "$1"' "${i##*@}" "${i%@*}"
+    docker save "${i}" | on 'loaded="$(docker load -q)"; docker tag "${loaded##* }" "$0"' "${i%@*}"
   done
 }
 if [ "${part}" != rootless-postgres ]; then
