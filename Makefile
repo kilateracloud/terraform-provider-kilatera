@@ -14,8 +14,8 @@ lint: scan ## Check the code, without a server
 	terraform fmt -recursive -check
 
 scan: ## Check the shell scripts, and look for secrets
+	gitleaks git --redact --verbose --ignore-gitleaks-allow --no-banner --log-level warn .
 	shellcheck .githooks/pre-commit tests/run.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
-	gitleaks git --redact --no-banner --log-level warn .
 
 vuln: ## Look for known security holes in the libraries
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
