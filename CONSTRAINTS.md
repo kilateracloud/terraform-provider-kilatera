@@ -38,8 +38,8 @@ This repository holds a Terraform provider that manages Linux servers over SSH, 
 - **The libraries have no known security holes:** `make vuln`, in CI job `test`.
 - **The docs agree with the code:** `make docs` gives no difference in `docs/`, in CI job `test`.
 - **The tests on a server in a container pass:** `make test`, in CI job `server`.
-- **The shell scripts pass ShellCheck:** `make lint` only.
-- **The commits contain no secrets:** `gitleaks` in `make lint`, and in the pre-commit hook after `make hooks`.
+- **The shell scripts pass ShellCheck:** `make scan`, in CI job `scan` and `make lint`.
+- **The commits contain no secrets:** `make scan`, in CI job `scan` and `make lint`, and the pre-commit hook after `make hooks`.
 - **`README.md` and `CHANGELOG.md` change with what users see:** checked in review.
 
 **This file**
@@ -75,5 +75,4 @@ Obey these rules by default. If you do not, give the reason.
 
 These items are optional.
 
-- Run ShellCheck and gitleaks in CI.
 - Test more than one release of Ubuntu.
