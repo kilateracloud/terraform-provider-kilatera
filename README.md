@@ -1,49 +1,65 @@
 # terraform-provider-kilatera
 
-Manages what is on your own Linux servers with Terraform: folders, files, passwords, Docker Compose stacks and rootless Docker. It works over the `ssh` command of your computer and needs no agent on the server.
+This Terraform provider manages what is on your own Linux servers: folders, files, passwords, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
 
-Version 0.1.0 is not released yet, so the Terraform Registry does not have it. Until then, [build it yourself](#use-a-local-build).
+Status: in development. Version 0.1.0 is not released, so the Terraform Registry does not have it.
 
-Docs: [Resources and settings](docs/index.md) · [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Changelog](CHANGELOG.md)
+Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resources and settings](docs/index.md) · [Changelog](CHANGELOG.md)
 
-## Capabilities
+## Overview
 
-| Name | What it does |
-|---|---|
-| [`kilatera_directory`](docs/resources/directory.md) | A folder with an owner and permissions |
-| [`kilatera_file`](docs/resources/file.md) | A file with content from Terraform |
-| [`kilatera_password`](docs/resources/password.md) | A random password, made on the server |
-| [`kilatera_compose_stack`](docs/resources/compose_stack.md) | A Docker Compose stack that is started and healthy |
-| [`kilatera_docker_rootless`](docs/resources/docker_rootless.md) | Rootless Docker on Ubuntu, for a user of its own without sudo |
-| [`kilatera_path`](docs/data-sources/path.md) (data source) | What is at a path on the server |
-| [`modules/postgres`](modules/postgres/README.md) | Postgres 17 with a database per product, dumps and encrypted copies |
+- [`kilatera_directory`](docs/resources/directory.md): a folder with an owner and permissions.
+- [`kilatera_file`](docs/resources/file.md): a file with content from Terraform.
+- [`kilatera_password`](docs/resources/password.md): a random password, made on the server.
+- [`kilatera_compose_stack`](docs/resources/compose_stack.md): a Docker Compose stack that is started and healthy.
+- [`kilatera_docker_rootless`](docs/resources/docker_rootless.md): rootless Docker on Ubuntu, for a user of its own without sudo.
+- [`kilatera_path`](docs/data-sources/path.md) (data source): what is at a path on the server.
+- [`modules/postgres`](modules/postgres/README.md): Postgres 17 with a database for each product, dumps and encrypted copies.
 
-- **A destroy never deletes data.** Folders go only when they are empty, and volumes stay.
-- **A plan reads the server**, so it shows what somebody changed by hand.
-- **Docker as root or rootless.** `docker_host` of a stack and `rootless` of the postgres module take the daemon of `kilatera_docker_rootless`.
+How it behaves:
+
+- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay.
+- **A plan reads the server.** It shows what somebody changed by hand.
+- **Docker runs as root or rootless.** `docker_host` of a stack and `rootless` of the Postgres module take the daemon of `kilatera_docker_rootless`.
+- **A path through a symbolic link is refused** for a folder, a file and a password.
 - **Not here:** other users, SSH settings, firewalls, other packages, and the API of a cloud.
 
-## Repository layout
+## Prerequisites
 
-```text
-terraform-provider-kilatera/
-├── .githooks/            # secret check before a commit
-├── .github/workflows/    # tests, and the release of a tag
-├── docs/                 # written by make docs, never by hand
-├── examples/             # examples that go into docs/
-├── internal/provider/    # the provider: a file per resource, and its tests
-│   └── scripts/          # longer scripts that run on the server
-├── modules/
-│   └── postgres/         # Postgres with backups, made with this provider
-├── tests/                # starts a server in a container and tests on it
-├── CHANGELOG.md
-├── CONSTRAINTS.md
-├── CONTRIBUTING.md
-├── Makefile
-└── main.go
+On the server:
+
+- `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`.
+- A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
+- For a stack: Docker with the Compose plugin.
+- For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`.
+
+On your computer:
+
+- Terraform 1.11 or newer, and `ssh`.
+- To work on this repository: Go (the version in [go.mod](go.mod)), Make, Docker, golangci-lint, ShellCheck and gitleaks.
+
+## Install
+
+Until the first release, build the provider in a clone of this repository:
+
+```bash
+go build -o bin/ .
 ```
 
-## Quickstart
+Then put this in `~/.terraformrc`, with your own path:
+
+```hcl
+provider_installation {
+  dev_overrides {
+    "nandahadymulya/kilatera" = "/path/to/terraform-provider-kilatera/bin"
+  }
+  direct {}
+}
+```
+
+Terraform then uses that build and skips `terraform init` for this provider. To use the registry again, remove the block.
+
+## Usage
 
 ```hcl
 terraform {
@@ -72,62 +88,49 @@ resource "kilatera_password" "app" {
 
 `terraform plan` shows what is missing on the server, and `terraform apply` makes it. More examples are in [docs/](docs/index.md) and [examples/](examples).
 
-### Use a local build
+Keep secrets out of the state:
 
-Run `go build -o bin/ .` in this repository, and put this in `~/.terraformrc`, with your own path:
+- `kilatera_password` keeps only the path, the settings and a version in the state, never the password.
+- The content of `kilatera_file` and `kilatera_compose_stack` **is** in the state. Do not put a secret there. Refer to a secret file.
+- Keep the state out of Git. `.gitignore` does that in this repository.
 
-```hcl
-provider_installation {
-  dev_overrides {
-    "nandahadymulya/kilatera" = "/path/to/terraform-provider-kilatera/bin"
-  }
-  direct {}
-}
+## Project Structure
+
+```text
+terraform-provider-kilatera/
+├── .githooks/            # secret check before a commit
+├── .github/              # tests, the release of a tag, pull request template
+├── docs/                 # written by make docs, never by hand
+├── examples/             # examples that go into docs/
+├── internal/provider/    # the provider: a file per resource, and its tests
+│   └── scripts/          # longer scripts that run on the server
+├── modules/postgres/     # Postgres with backups, made with this provider
+├── tests/                # starts a server in a container and tests on it
+└── main.go
 ```
 
-Terraform then uses that build and skips `terraform init` for this provider. Remove the block to go back to the registry.
+## Test
 
-## Prerequisites
+```bash
+make test
+```
 
-**On the server**
+It runs every test, on servers in containers, and needs Docker. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
 
-- `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`. A stack also needs Docker with the Compose plugin.
-- A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
-- For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`.
+## Deployment
 
-**On your computer**
+A version tag starts `.github/workflows/release.yml`, which builds and signs the provider. The Terraform Registry then takes the release.
 
-- Terraform 1.11 or newer, and `ssh`.
-- To work on this repository: Go (the version in [go.mod](go.mod)), Make, Docker, golangci-lint, ShellCheck and gitleaks.
+1. Add the version to [CHANGELOG.md](CHANGELOG.md).
+2. Push a tag, such as `v0.1.0`.
 
-## State and secrets
+Before the first release:
 
-- `kilatera_password` keeps only the path and a version in the state, never the password.
-- The content of `kilatera_file` and `kilatera_compose_stack` **is** in the state. Refer to secret files there, and do not put a secret in the content.
-- Keep the state out of Git; `.gitignore` does that here.
-
-## Checks
-
-| Command | What it does |
-|---|---|
-| `make lint` | Go, Terraform and shell lint, and a search for secrets |
-| `make vuln` | Known security holes in the libraries |
-| `make docs` | Writes `docs/` from the code and `examples/` |
-| `make test` | Every test, on servers in containers |
-
-`make help` shows them all. CI runs on every pull request and on `main`; [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
-
-## Releases
-
-Add the version to [CHANGELOG.md](CHANGELOG.md), then push a tag such as `v0.1.0`. The workflow builds and signs it, and the Terraform Registry picks it up. Before the first release:
-
-1. Make a GPG key (RSA; the registry does not take ECC keys) and save it in the repository secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`.
-2. Sign in at registry.terraform.io with GitHub, add the public key, and publish this repository as a provider.
+1. Make a GPG key of the type RSA. The registry does not take ECC keys.
+2. Save it in the repository secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`.
+3. Sign in at registry.terraform.io with GitHub, and add the public key.
+4. Publish this repository as a provider.
 
 A tag also pins the module: `git::https://github.com/nandahadymulya/terraform-provider-kilatera.git//modules/postgres?ref=vX.Y.Z`.
 
-## Contributing
-
-This repository works [test first](CONTRIBUTING.md#test-first). Read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request, and [CONSTRAINTS.md](CONSTRAINTS.md) for the required checks.
-
-[MIT](LICENSE)
+License: [MIT](LICENSE)
