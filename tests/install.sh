@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 version="$(sed -E 's/.*"version":"([^"]+)".*/\1/' dist/metadata.json | tr '[:upper:]' '[:lower:]')"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
-packages="${work}/registry.terraform.io/nandahadymulya/kilatera"
+packages="${work}/registry.terraform.io/kilateracloud/kilatera"
 mkdir -p "${packages}"
 cp dist/terraform-provider-kilatera_*.zip "${packages}/"
 
@@ -22,7 +22,7 @@ cat > "${work}/main.tf" <<EOF
 terraform {
   required_providers {
     kilatera = {
-      source  = "nandahadymulya/kilatera"
+      source  = "kilateracloud/kilatera"
       version = "${version}"
     }
   }

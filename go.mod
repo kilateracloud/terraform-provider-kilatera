@@ -1,4 +1,4 @@
-module github.com/nandahadymulya/terraform-provider-kilatera
+module github.com/kilateracloud/terraform-provider-kilatera
 
 go 1.27.5
 

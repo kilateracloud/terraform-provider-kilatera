@@ -10,7 +10,7 @@ provider "kilatera" {
 }
 
 module "postgres" {
-  source = "git::https://github.com/nandahadymulya/terraform-provider-kilatera.git//modules/postgres?ref=v0.1.0"
+  source = "git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=v0.1.1"
 
   databases = {
     example_db = { owner = "example_usdb" }

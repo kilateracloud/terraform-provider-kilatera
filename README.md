@@ -40,7 +40,7 @@ On your computer:
 
 ## Install
 
-Terraform 1.11 or newer installs the provider from the [Terraform Registry](https://registry.terraform.io/providers/nandahadymulya/kilatera/latest). Add it to `required_providers`, as in [Usage](#usage), and run:
+Terraform 1.11 or newer installs the provider from the [Terraform Registry](https://registry.terraform.io/providers/kilateracloud/kilatera/latest). Add it to `required_providers`, as in [Usage](#usage), and run:
 
 ```bash
 terraform init
@@ -61,7 +61,7 @@ Then put this in `~/.terraformrc`, with your own path:
 ```hcl
 provider_installation {
   dev_overrides {
-    "nandahadymulya/kilatera" = "/path/to/terraform-provider-kilatera/bin"
+    "kilateracloud/kilatera" = "/path/to/terraform-provider-kilatera/bin"
   }
   direct {}
 }
@@ -75,7 +75,7 @@ Terraform then uses that build and skips `terraform init` for this provider. To 
 terraform {
   required_providers {
     kilatera = {
-      source  = "nandahadymulya/kilatera"
+      source  = "kilateracloud/kilatera"
       version = "~> 0.1.0"
     }
   }
@@ -142,6 +142,6 @@ Before the first release:
 3. Sign in at registry.terraform.io with GitHub, and add the public key.
 4. Publish this repository as a provider.
 
-A tag also pins the module: `git::https://github.com/nandahadymulya/terraform-provider-kilatera.git//modules/postgres?ref=vX.Y.Z`.
+A tag also pins the module: `git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=vX.Y.Z`.
 
 License: [MIT](LICENSE)

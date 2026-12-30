@@ -111,7 +111,7 @@ fi
 
 echo "== modules/postgres"
 platform="$(go env GOOS)_$(go env GOARCH)"
-go build -ldflags '-X main.version=0.1.0' -o "${dir}/mirror/registry.terraform.io/nandahadymulya/kilatera/0.1.0/${platform}/terraform-provider-kilatera_v0.1.0" .
+go build -ldflags '-X main.version=0.1.0' -o "${dir}/mirror/registry.terraform.io/kilateracloud/kilatera/0.1.0/${platform}/terraform-provider-kilatera_v0.1.0" .
 printf 'provider_installation {\n  filesystem_mirror {\n    path = "%s/mirror"\n  }\n}\n' "${dir}" > "${dir}/terraformrc"
 export TF_CLI_CONFIG_FILE="${dir}/terraformrc" TF_DATA_DIR="${dir}/data" TF_IN_AUTOMATION=1
 # A copy, because two parts at once would share the lock file.

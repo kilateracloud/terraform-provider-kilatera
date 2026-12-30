@@ -1,6 +1,6 @@
 terraform {
   required_providers {
-    kilatera = { source = "nandahadymulya/kilatera" }
+    kilatera = { source = "kilateracloud/kilatera" }
   }
 }
 
