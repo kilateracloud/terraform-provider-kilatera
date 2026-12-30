@@ -10,7 +10,7 @@ provider "kilatera" {
 }
 
 module "postgres" {
-  source = "git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=v0.1.1"
+  source = "git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=v0.2.0"
 
   databases = {
     example_db = { owner = "example_usdb" }
@@ -59,11 +59,11 @@ module "postgres" {
 
 ## Connecting an application
 
-The application joins the network `db-postgres-<database>` and uses `postgres://<owner>:<password>@db-postgres:5432/<database>?sslmode=require`. The password is in `/mnt/postgres/secrets/databases/<database>`. No port is published, and the superuser works only inside the container: `docker exec -it db-postgres psql -U postgres`.
+The application joins the network `db-postgres-<database>`, with a hyphen for each underscore, such as `db-postgres-shop-db` for `shop_db`, and uses `postgres://<owner>:<password>@db-postgres:5432/<database>?sslmode=require`. The password is in `/mnt/postgres/secrets/databases/<database>`. No port is published, and the superuser works only inside the container: `docker exec -it db-postgres psql -U postgres`.
 
 ## TLS
 
-From version 0.2.0, Postgres accepts TLS 1.2 or newer. Add `sslmode=require` to the URL of each application. The backup container uses it too.
+From version 0.2.0, Postgres accepts TLS 1.2 or newer. The server needs `openssl`. Add `sslmode=require` to the URL of each application. The backup container uses it too.
 
 Connections without TLS stay possible in this version. Thus an application that does not use TLS continues to work after the update.
 

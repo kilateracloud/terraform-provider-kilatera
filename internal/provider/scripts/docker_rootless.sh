@@ -148,7 +148,16 @@ MemorySwapMax=$swap
 S
 systemctl daemon-reload
 loginctl enable-linger "$user"
-systemctl start "user@$uid.service"
+# Failed once on systemd 249, probably because an earlier stop was not done.
+tries=1
+until systemctl start "user@$uid.service"; do
+  if [ "$tries" -ge 3 ]; then
+    journalctl --no-pager -n 20 -u "user@$uid.service" >&2 || true
+    refuse "user@$uid.service does not start."
+  fi
+  tries=$((tries + 1))
+  sleep 2
+done
 
 as_user() {
   (cd / && runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@") 9>&-

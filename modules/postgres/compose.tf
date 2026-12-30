@@ -135,7 +135,7 @@ locals {
     services = merge({ postgres = local.postgres_service, backup = local.backup_service }, local.offsite_services)
     # One for each database, so two applications do not see each other. Internal: Postgres has no way out.
     networks = merge(
-      { for network in concat(keys(var.databases), ["backup"]) : network => { name = "${var.name}-${network}", internal = true } },
+      { for network in concat(keys(var.databases), ["backup"]) : network => { name = "${var.name}-${replace(network, "_", "-")}", internal = true } },
       { for o in var.offsite[*] : "offsite" => { name = "${var.name}-offsite" } },
     )
   })])
