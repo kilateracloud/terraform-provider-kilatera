@@ -27,6 +27,7 @@ done
 umask 077
 new_key=''
 trap '[ -z "$new_key" ] || rm -f "./$new_key" "./$new_certificate"' EXIT
+trap 'exit 1' HUP INT TERM
 [ -d "$name" ] || mkdir "$name"
 cd "$name"
 [ "$(pwd -P)" = "$folder" ] || refuse_link "$folder"
@@ -52,8 +53,8 @@ if [ -z "$kept" ]; then
   opened 3 "$new_key"
   opened 4 "$new_certificate"
   openssl genrsa 2048 >&3 || refuse "openssl could not make a key."
-  openssl req -new -x509 -sha256 -days "$days" -key /proc/self/fd/3 -subj "/CN=$common" \
-    -addext "subjectAltName=$alternatives" >&4 || refuse "openssl could not make a certificate."
+  printf '[req]\ndistinguished_name = name\nx509_extensions = extensions\n[name]\n[extensions]\nbasicConstraints = critical,CA:FALSE\nsubjectAltName = %s\n' "$alternatives" |
+    openssl req -new -x509 -sha256 -days "$days" -key /proc/self/fd/3 -subj "/CN=$common" -config /dev/stdin >&4 || refuse "openssl could not make a certificate."
 fi
 
 chown "$owner" /proc/self/fd/3 /proc/self/fd/4 .

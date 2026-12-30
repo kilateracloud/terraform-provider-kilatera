@@ -108,7 +108,7 @@ func (r *certificateResource) Schema(_ context.Context, _ resource.SchemaRequest
 	resp.Schema = schema.Schema{
 		Description: fmt.Sprintf("A private key (server.key, mode 0400) and a self-signed certificate (server.crt), made on the server with its openssl and valid for %d days. The key never leaves the server, so it is not in the plan, the state or a log. Keeps a pair that exists with the same names. Nothing renews it by itself. Destroying it removes both files, and the folder when it is empty.", certificateDays),
 		Attributes: map[string]schema.Attribute{
-			"path":  pathAttribute("Path of the folder. It is made when it does not exist, with mode 0700. Its parent must exist. A symbolic link is refused."),
+			"path":  pathAttribute("Path of the folder. It is made when it does not exist, with mode 0700. Its parent must exist, and must belong to root or to the owner, because a pair that is already there is kept. A symbolic link is refused."),
 			"owner": owner,
 			"names": schema.ListAttribute{
 				Required: true, ElementType: types.StringType,

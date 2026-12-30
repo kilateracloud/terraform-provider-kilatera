@@ -125,4 +125,6 @@ docker exec db-postgres-offsite rclone cat backup:<dump> |
     --exit-on-error --single-transaction --no-owner --role=<owner>
 ```
 
+A new server has a new certificate. Give the new `server.crt` to each application that has a copy.
+
 `db-postgres-backup` and `db-postgres-offsite` turn `unhealthy` when a dump or a copy is late. Watch that from the monitoring of the server.
