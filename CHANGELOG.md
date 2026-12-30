@@ -11,12 +11,13 @@
 
 To move a configuration from 0.1.0:
 
-1. Install `openssl` on the server. When a database has an underscore in its name, also stop its applications and run `docker compose down` in the folder of the module, `/mnt/postgres`. The data stays
-2. Change `source` in `required_providers` to `kilateracloud/kilatera` and `version` to `~> 0.2.0`, and `ref` of the module `postgres` to `v0.2.0`
+1. Install `openssl` on the server
+2. Change `source` in `required_providers` to `kilateracloud/kilatera` and `version` to `~> 0.2.0`. In the `source` of the module `postgres`, change `nandahadymulya` to `kilateracloud` and `ref` to `v0.2.0`. Where an application in the configuration has the old name of a network, change it too
 3. Run `terraform state replace-provider nandahadymulya/kilatera kilateracloud/kilatera`
 4. Run `terraform init`
-5. Plan and apply. Postgres and its backup container restart
-6. Connect each application to the new name of its network. If `docker network ls` still shows the old network, remove it with `docker network rm`
+5. Only when a database has an underscore in its name: stop its applications, and run `docker compose down` in the folder of the module, `/mnt/postgres`. For rootless Docker, first type the `docker` function from the [README of the module](modules/postgres/README.md#rootless-docker). All databases are down until the next step ends. The data stays
+6. Plan and apply. Postgres and its backup container restart
+7. Connect each other application to the new name of its network, and start it. If `docker network ls` still shows the old network, remove it with `docker network rm`
 
 ## 0.1.0
 
