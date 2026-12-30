@@ -125,7 +125,7 @@ terraform-provider-kilatera/
 make test
 ```
 
-It runs every test, on servers in containers, and needs Docker. CI runs the rootless tests on Ubuntu 24.04 too. It also builds the packages of a release and installs one with `terraform init`. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
+It runs every test, on servers in containers, and needs Docker. After a merge and before a release, CI runs the rootless tests on Ubuntu 24.04 too. It also builds the packages of a release and installs one with `terraform init`. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
 
 ## Deployment
 
