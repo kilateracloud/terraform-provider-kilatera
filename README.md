@@ -99,7 +99,7 @@ Keep secrets out of the state:
 ```text
 terraform-provider-kilatera/
 ├── .githooks/            # secret check before a commit
-├── .github/              # tests, the release of a tag, updates of libraries, pull request template
+├── .github/              # tests, the release of a tag, updates of libraries, templates
 ├── docs/                 # written by make docs, never by hand
 ├── examples/             # examples that go into docs/
 ├── internal/provider/    # the provider: a file per resource, and its tests
