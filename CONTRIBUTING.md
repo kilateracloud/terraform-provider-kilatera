@@ -21,7 +21,7 @@ You answer for what your agent does. Have it read this file first, and hold it t
 
 An agent never:
 
-- pushes to `main`, or merges or approves a pull request
+- pushes to `main`, or merges or approves a pull request or a release
 - creates or moves a tag, or changes a GitHub setting
 - pushes a branch, unless the owner asks for it
 - runs a test or changes something with Terraform on a real server
@@ -84,7 +84,7 @@ Branch names, in lowercase with hyphens ([Conventional Branch](https://conventio
 ## Tags
 
 - Only the owner pushes tags. Never move or reuse one.
-- `v<major>.<minor>.<patch>`: runs all the checks, then builds and signs the provider. The release refuses a commit that is not on `main`. It also pins the Postgres module. See [Deployment](README.md#deployment).
+- `v<major>.<minor>.<patch>`: runs all the checks, waits for the approval of the owner, then builds and signs the provider. The release refuses a commit that is not on `main`. It also pins the Postgres module. See [Deployment](README.md#deployment).
 
 ## Local Hooks
 

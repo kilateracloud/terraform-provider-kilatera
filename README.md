@@ -123,7 +123,7 @@ A version tag starts `.github/workflows/release.yml`, which runs all the checks 
 
 1. Add the version to [CHANGELOG.md](CHANGELOG.md).
 2. Push a tag on a commit of `main`, such as `v0.1.0`.
-3. Approve the job `release` on GitHub when the checks are green.
+3. Approve the job `release` on GitHub, only if you pushed this tag and its commit is on `main`.
 
 Before the first release:
 
