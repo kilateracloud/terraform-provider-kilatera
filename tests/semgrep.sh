@@ -10,7 +10,8 @@ trap 'rm -rf "${work}"' EXIT
 rules="${work}/rules"
 mkdir "${work}/src"
 git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - | tar -xf - -C "${work}/src"
-if grep -rnE nosemgrep "${work}/src" --include='*.go' --include='*.tf' --include='*.yml' | grep -vE 'nosemgrep: [a-z0-9.-]+ -- .'; then
+if grep -rni nosem "${work}/src" --include='*.go' --include='*.tf' --include='*.yml' --include='*.yaml' |
+  awk '!/nosemgrep: [a-z0-9.-]+ -- ./ || tolower($0) ~ /nosem.*nosem/ { print; bad = 1 } END { exit !bad }'; then
   echo "Write it as: nosemgrep: <rule> -- <reason>" >&2
   exit 1
 fi
