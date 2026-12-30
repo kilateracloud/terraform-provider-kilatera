@@ -123,11 +123,12 @@ A version tag starts `.github/workflows/release.yml`, which runs all the checks 
 
 1. Add the version to [CHANGELOG.md](CHANGELOG.md).
 2. Push a tag on a commit of `main`, such as `v0.1.0`.
+3. Approve the job `release` on GitHub when the checks are green.
 
 Before the first release:
 
 1. Make a GPG key of the type RSA. The registry does not take ECC keys.
-2. Save it in the repository secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`.
+2. Save it in the secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` of the environment `release`, not of the repository. Only a `v*` tag can use that environment, and the owner approves each run.
 3. Sign in at registry.terraform.io with GitHub, and add the public key.
 4. Publish this repository as a provider.
 
