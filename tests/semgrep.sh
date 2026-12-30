@@ -10,6 +10,12 @@ trap 'rm -rf "${work}"' EXIT
 rules="${work}/rules"
 mkdir "${work}/src"
 git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - | tar -xf - -C "${work}/src"
+if grep -rnE nosemgrep "${work}/src" --include='*.go' --include='*.tf' --include='*.yml' | grep -vE 'nosemgrep: [a-z0-9.-]+ -- .'; then
+  echo "Write it as: nosemgrep: <rule> -- <reason>" >&2
+  exit 1
+fi
+# Without a file of its own, Semgrep skips folders such as build/ and test/, which Go does compile.
+touch "${work}/src/.semgrepignore"
 git init -q "${rules}"
 git -C "${rules}" fetch -q --depth 1 https://github.com/semgrep/semgrep-rules "${rules_commit}"
 git -C "${rules}" checkout -q FETCH_HEAD

@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 trivy="aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb"
 cache="${TRIVY_CACHE:-${HOME}/.cache/trivy}"
-images="$(grep -oE '(postgres|rclone/rclone):[^"]+@sha256:[a-f0-9]{64}' modules/postgres/variables.tf)"
-[ "$(wc -l <<< "${images}")" -eq 2 ]
+images="$(grep -oE '(postgres|rclone/rclone):[^"]+@sha256:[a-f0-9]{64}' modules/postgres/variables.tf || true)"
+[ "$(wc -l <<< "${images}")" -eq 2 ] || { echo "variables.tf must name two images with a digest" >&2; exit 1; }
 
 mkdir -p "${cache}"
 status=0
