@@ -2,9 +2,9 @@
 
 This Terraform provider manages what is on your own Linux servers: folders, files, passwords, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
 
-Status: in development. Version 0.1.0 is not released, so the Terraform Registry does not have it.
+Status: early. A version 0.x can change in a way that breaks your configuration. Read the [changelog](CHANGELOG.md) before you raise the version.
 
-Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resources and settings](docs/index.md) · [Changelog](CHANGELOG.md)
+Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resources and settings](docs/index.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Overview
 
@@ -40,7 +40,17 @@ On your computer:
 
 ## Install
 
-Until the first release, build the provider in a clone of this repository:
+Terraform 1.11 or newer installs the provider from the [Terraform Registry](https://registry.terraform.io/providers/nandahadymulya/kilatera/latest). Add it to `required_providers`, as in [Usage](#usage), and run:
+
+```bash
+terraform init
+```
+
+There are packages for macOS and Linux, on amd64 and arm64.
+
+### Use your own build
+
+To try a change of the provider itself, build it in a clone of this repository:
 
 ```bash
 go build -o bin/ .

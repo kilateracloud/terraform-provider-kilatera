@@ -2,7 +2,7 @@
 
 Provider code and its tests go in `internal/provider/`, and checks of the Postgres module go in `tests/run.sh`. See the [README](README.md#project-structure) for the project structure and [CONSTRAINTS.md](CONSTRAINTS.md) for the quality bar.
 
-Open a GitHub issue for a bug or an idea before a large change. Never put a password, a key or the address of a server in an issue.
+Open a GitHub issue for a bug or an idea before a large change. Report a security problem as [SECURITY.md](SECURITY.md) says. Never put a password, a key or the address of a server in an issue.
 
 ## Protected Branches
 
