@@ -4,7 +4,7 @@ This Terraform provider manages what is on your own Linux servers: folders, file
 
 Status: in development. Version 0.1.0 is not released, so the Terraform Registry does not have it.
 
-Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resources and settings](docs/index.md) · [Changelog](CHANGELOG.md)
+Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resources and settings](docs/index.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 ## Overview
 
