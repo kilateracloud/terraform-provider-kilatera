@@ -127,7 +127,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		s.dir(d)
 	}
 	s.write("fake/stub", fakeCommands)
-	if err := os.Chmod(s.path("fake/stub"), 0o755); err != nil {
+	if err := os.Chmod(s.path("fake/stub"), 0o755); err != nil { // nosemgrep: incorrect-default-permission -- the test runs this stand-in as a program
 		t.Fatal(err)
 	}
 	link := func(from, name string) {
@@ -162,7 +162,7 @@ func (s *fakeServer) path(name string) string { return filepath.Join(s.root, nam
 
 func (s *fakeServer) dir(name string) {
 	s.t.Helper()
-	if err := os.MkdirAll(s.path(name), 0o755); err != nil {
+	if err := os.MkdirAll(s.path(name), 0o755); err != nil { // nosemgrep: incorrect-default-permission -- a folder needs the right to enter
 		s.t.Fatal(err)
 	}
 }
