@@ -1,2 +1,2 @@
-{{range .}}{{.RuleID}}: {{printf "%q" .File}}, line {{.StartLine}}, commit {{.Commit}}
+{{range .}}{{.RuleID}}: {{printf "%q" .File}}, line {{.StartLine}}{{if .Commit}}, commit {{.Commit}}{{end}}
 {{end}}

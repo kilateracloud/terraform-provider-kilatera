@@ -1,4 +1,4 @@
-.PHONY: help hooks fmt lint scan vuln docs test
+.PHONY: help hooks fmt lint scan scan-config vuln docs test
 help: ## Show this list
 	@grep -E '^[a-z]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | expand -t 10
 
@@ -13,9 +13,15 @@ lint: scan ## Check the code, without a server
 	golangci-lint run
 	terraform fmt -recursive -check
 
-scan: ## Check the shell scripts, and look for secrets
+scan: scan-config ## Check the shell scripts, and look for secrets
 	gitleaks git --redact --ignore-gitleaks-allow --no-banner --log-level warn --report-format template --report-template .github/gitleaks.tmpl --report-path - .
-	shellcheck .githooks/pre-commit tests/*.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
+	shellcheck --norc .githooks/pre-commit tests/*.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
+
+scan-config:
+	@files="$$(git ls-files --cached --others --exclude-standard)" || exit 1; \
+	if printf '%s\n' "$$files" | grep -iE '(^|[/"])(\.gitleaks\.toml|\.gitleaksignore|\.?shellcheckrc|\.gitattributes)"?$$'; then \
+		echo 'Remove the files above. They can hide a problem from gitleaks or ShellCheck.' >&2; exit 1; \
+	fi
 
 vuln: ## Look for known security holes in the libraries
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
