@@ -99,7 +99,7 @@ Keep secrets out of the state:
 ```text
 terraform-provider-kilatera/
 ├── .githooks/            # secret check before a commit
-├── .github/              # tests, the release of a tag, updates of libraries, pull request template
+├── .github/              # tests, the release of a tag, updates of libraries, templates
 ├── docs/                 # written by make docs, never by hand
 ├── examples/             # examples that go into docs/
 ├── internal/provider/    # the provider: a file per resource, and its tests
@@ -122,7 +122,7 @@ It runs every test, on servers in containers, and needs Docker. CI runs the root
 A version tag starts `.github/workflows/release.yml`, which runs all the checks of `test.yml`, and builds and signs the provider only if they pass. The Terraform Registry then takes the release.
 
 1. Add the version to [CHANGELOG.md](CHANGELOG.md).
-2. Push a tag, such as `v0.1.0`.
+2. Push a tag on a commit of `main`, such as `v0.1.0`.
 
 Before the first release:
 
