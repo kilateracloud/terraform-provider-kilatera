@@ -119,7 +119,7 @@ It runs every test, on servers in containers, and needs Docker. CI runs the root
 
 ## Deployment
 
-A version tag starts `.github/workflows/release.yml`, which builds and signs the provider. The Terraform Registry then takes the release.
+A version tag starts `.github/workflows/release.yml`, which runs all the checks of `test.yml`, and builds and signs the provider only if they pass. The Terraform Registry then takes the release.
 
 1. Add the version to [CHANGELOG.md](CHANGELOG.md).
 2. Push a tag, such as `v0.1.0`.
