@@ -3,9 +3,15 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
   release:
+    needs: test
+    environment: release
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -13,6 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Refuse a commit that is not on main
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main || { echo "::error::${GITHUB_REF_NAME} is not on main"; exit 1; }
       # No cache: a release is built only from what is in Git and go.sum.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -25,7 +33,7 @@ jobs:
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "~> v2"
+          version: v2.20.7
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ github.token }}

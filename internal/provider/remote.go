@@ -53,7 +53,7 @@ func (r *remote) run(ctx context.Context, stdin, script string, args ...string) 
 
 	r.slots <- struct{}{}
 	defer func() { <-r.slots }()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // nosemgrep: dangerous-exec-command -- the user of the provider sets this command, no server does
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

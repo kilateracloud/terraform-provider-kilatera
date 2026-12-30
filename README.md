@@ -109,13 +109,13 @@ Keep secrets out of the state:
 ```text
 terraform-provider-kilatera/
 ├── .githooks/            # secret check before a commit
-├── .github/              # tests, the release of a tag, pull request template
+├── .github/              # tests, the release of a tag, updates of libraries, templates
 ├── docs/                 # written by make docs, never by hand
 ├── examples/             # examples that go into docs/
 ├── internal/provider/    # the provider: a file per resource, and its tests
 │   └── scripts/          # longer scripts that run on the server
 ├── modules/postgres/     # Postgres with backups, made with this provider
-├── tests/                # starts a server in a container and tests on it
+├── tests/                # starts a server in a container and tests on it, and installs the packages
 └── main.go
 ```
 
@@ -125,19 +125,20 @@ terraform-provider-kilatera/
 make test
 ```
 
-It runs every test, on servers in containers, and needs Docker. CI runs the rootless tests on Ubuntu 24.04 too. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
+It runs every test, on servers in containers, and needs Docker. CI runs the rootless tests on Ubuntu 24.04 too. It also builds the packages of a release and installs one with `terraform init`. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
 
 ## Deployment
 
-A version tag starts `.github/workflows/release.yml`, which builds and signs the provider. The Terraform Registry then takes the release.
+A version tag starts `.github/workflows/release.yml`, which runs all the checks of `test.yml`, and builds and signs the provider only if they pass. The Terraform Registry then takes the release.
 
 1. Add the version to [CHANGELOG.md](CHANGELOG.md).
-2. Push a tag, such as `v0.1.0`.
+2. Push a tag on a commit of `main`, such as `v0.1.0`.
+3. Approve the job `release` on GitHub, only if you pushed this tag and its commit is on `main`.
 
 Before the first release:
 
 1. Make a GPG key of the type RSA. The registry does not take ECC keys.
-2. Save it in the repository secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`.
+2. Save it in the secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` of the environment `release`, not of the repository. Only a `v*` tag can use that environment, and the owner approves each run.
 3. Sign in at registry.terraform.io with GitHub, and add the public key.
 4. Publish this repository as a provider.
 
