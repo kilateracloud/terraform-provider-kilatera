@@ -45,6 +45,13 @@ resource "kilatera_password" "backup" {
   rotation = var.password_rotation
 }
 
+resource "kilatera_certificate" "this" {
+  path     = "${kilatera_directory.this["secrets"].path}/tls"
+  owner    = local.owner
+  names    = [var.name]
+  rotation = var.certificate_rotation
+}
+
 resource "kilatera_file" "script" {
   for_each = fileset("${path.module}/scripts", "*")
 
