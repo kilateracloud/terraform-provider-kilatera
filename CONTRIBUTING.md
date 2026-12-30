@@ -81,7 +81,7 @@ Branch names, in lowercase with hyphens ([Conventional Branch](https://conventio
 ## Tags
 
 - Only the owner pushes tags. Never move or reuse one.
-- `v<major>.<minor>.<patch>`: builds and signs the provider. It also pins the Postgres module. See [Deployment](README.md#deployment).
+- `v<major>.<minor>.<patch>`: runs all the checks, then builds and signs the provider. It also pins the Postgres module. See [Deployment](README.md#deployment).
 
 ## Local Hooks
 
