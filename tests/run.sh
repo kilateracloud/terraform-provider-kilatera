@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-purge|rootless-stack|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
+# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-purge|rootless-stack|rootless-stack-hang|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
 # shellcheck disable=SC2016
 set -euo pipefail
 part="${1:-}"
 ubuntu="${UBUNTU:-26.04}"
 case "${part}" in
-  provider | postgres | rootless | rootless-purge | rootless-stack | rootless-postgres) ;;
+  provider | postgres | rootless | rootless-purge | rootless-stack | rootless-stack-hang | rootless-postgres) ;;
   *) sed -n 2p "$0" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
@@ -88,6 +88,7 @@ if [[ "${part}" = rootless* && "${part}" != rootless-postgres ]]; then
   echo "== ${part}"
   test='TestAccDockerRootless(Refuses)?'
   [ "${part}" != rootless-stack ] || test=TestAccDockerRootlessStack
+  [ "${part}" != rootless-stack-hang ] || test=TestAccDockerRootlessStackHang
   [ "${part}" != rootless-purge ] || test='TestAccDockerRootlessPurge(KeepsDocker)?'
   docker image inspect "${image}" > /dev/null 2>&1 || docker pull -q "${image}" > /dev/null
   KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run "^${test}\$"
