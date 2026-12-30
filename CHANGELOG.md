@@ -2,7 +2,10 @@
 
 ## 0.1.1
 
-- The provider has a new address, `kilateracloud/kilatera`, and the repository is now in the GitHub organization `kilateracloud`. The Terraform Registry has only the new address. A state with the old address needs `terraform state replace-provider nandahadymulya/kilatera kilateracloud/kilatera`
+- The provider has a new address, `kilateracloud/kilatera`, and the repository is now in the GitHub organization `kilateracloud`. The Terraform Registry has only the new address. To move a configuration from 0.1.0:
+  1. Change `source` in `required_providers` to `kilateracloud/kilatera`, and `ref` of the module `postgres` to `v0.1.1`
+  2. Run `terraform state replace-provider nandahadymulya/kilatera kilateracloud/kilatera`
+  3. Run `terraform init`
 
 ## 0.1.0
 
