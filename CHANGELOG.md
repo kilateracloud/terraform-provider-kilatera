@@ -2,7 +2,7 @@
 
 ## 0.2.0 (not released)
 
-- `purge_on_destroy` of `kilatera_docker_rootless`: a destroy also deletes the user with all its Docker data, and the Docker that this resource installed. It works only for a user that version 0.2.0 or newer made
+- `purge_on_destroy` of `kilatera_docker_rootless`: a destroy, a replace or a change of user also deletes the user with all its Docker data. With the last such user, the Docker that this resource installed on a server without Docker goes too, with the images and data of the root daemon. It works only for a user that version 0.2.0 or newer made with a new home, and keeps a Docker that was there before. Helper packages and folders outside the home stay
 
 ## 0.1.1
 

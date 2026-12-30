@@ -28,6 +28,8 @@ var dockerRootlessScript string
 //go:embed scripts/docker_rootless_destroy.sh
 var dockerRootlessDestroyScript string
 
+const dockerRootlessTimeout = 20 * time.Minute
+
 type dockerRootlessResource struct{ client }
 
 type dockerRootlessModel struct {
@@ -76,7 +78,7 @@ func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequ
 			"purge_on_destroy": schema.BoolAttribute{
 				Optional: true, Computed: true,
 				Default:     booldefault.StaticBool(false),
-				Description: "Makes a destroy, or a change of user, also delete the user with its home, and so every image, container and volume of its daemon. With the last such user it also removes the Docker packages and settings that this resource installed. A Docker that the server already had stays. Refused for a user that the server already had, and when the root daemon has containers or volumes. Apply it before the destroy. Never set it for a server with data that you need. Default false.",
+				Description: "Makes a destroy, a replace or a change of user also delete the user with its home, and so every image, container and volume of its daemon. The plan warns before a destroy or a change of user, but not for -replace or taint. To move to another user safely, make it in a second resource first, because a change of user deletes the old one before it makes the new one. With the last such user, it also removes the Docker packages and settings, and /var/lib/docker and /var/lib/containerd with the images and data of the root daemon. A Docker that was there before, or that 0.1.0 or 0.1.1 installed, is not covered and stays. A user destroyed without purge still counts as a user. Refused for a user made by 0.1.0 or 0.1.1, by somebody else, or with a home that was there before. A destroy is also refused when the home is a link, has another owner or holds a mount. When Docker would go, it is refused too if docker.service or containerd.service is enabled, /etc/docker/daemon.json or /var/lib/nerdctl exists, the root daemon has containers or volumes, a Docker package is on hold, or apt would remove or install another package. Helper packages such as uidmap stay, and so do folders outside the home. A later user can get the user numbers that own them, so remove them or change their owner. Apply it before the destroy. Never set it for a server with data that you need. Default false.",
 			},
 			"uid": schema.Int64Attribute{
 				Computed: true, Description: "Number of the user.",
@@ -117,7 +119,7 @@ func (r *dockerRootlessResource) ModifyPlan(ctx context.Context, req resource.Mo
 }
 
 func (r *dockerRootlessResource) apply(ctx context.Context, m *dockerRootlessModel, diags *diag.Diagnostics) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, dockerRootlessTimeout)
 	defer cancel()
 	user := m.User.ValueString()
 	_, err := r.remote.run(ctx, "", dockerRootlessScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
@@ -214,6 +216,8 @@ func (r *dockerRootlessResource) Delete(ctx context.Context, req resource.Delete
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, dockerRootlessTimeout)
+	defer cancel()
 	_, err := r.remote.run(ctx, "", dockerRootlessDestroyScript, m.User.ValueString(), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
 	if err != nil {
 		resp.Diagnostics.AddError("Could not remove rootless Docker of "+m.User.ValueString(), err.Error())

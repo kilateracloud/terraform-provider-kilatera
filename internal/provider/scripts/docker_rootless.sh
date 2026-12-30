@@ -4,8 +4,10 @@ set -eu
 user=$1 memory=$2 swap=$3 disable_rootful=$4 purge=$5
 root_socket=unix:///var/run/docker.sock
 unfinished_install=/var/lib/kilatera-docker-rootless.installing
-# What this script made, so that a purge deletes nothing else.
-marks=/var/lib/kilatera-docker-rootless
+# Exists when this script found the server without Docker, so that a purge deletes nothing else.
+mark=/var/lib/kilatera-docker-rootless
+comment=kilatera-docker-rootless
+docker_packages="docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras"
 
 refuse() { echo "$1" >&2; exit 1; }
 status() { dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null || true; }
@@ -29,6 +31,16 @@ stop_root_docker() {
   systemctl disable --now --quiet docker.socket docker.service
   pgrep -u 0 containerd-shim > /dev/null || systemctl disable --now --quiet containerd.service
   rm -f /var/run/docker.sock
+}
+without_docker() {
+  for package in $docker_packages; do absent "$package" || return 1; done
+  for file in /var/lib/docker /var/lib/containerd /etc/docker/daemon.json /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc \
+    /etc/systemd/system/user@.service.d/delegate.conf /etc/modules-load.d/docker-rootless.conf; do
+    [ ! -e "$file" ] && [ ! -L "$file" ] || return 1
+  done
+}
+undo_first_install() {
+  ! absent docker-ce || rm -f "$unfinished_install" /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc "$mark"
 }
 
 # Everything that can be refused comes before the first change.
@@ -56,8 +68,14 @@ if id "$user" > /dev/null 2>&1; then
   if command -v sudo > /dev/null && LC_ALL=C sudo -n -l -U "$user" | grep -q 'may run the following'; then
     refuse "$user must not have root rights, and sudo gives it some."
   fi
-  if [ "$purge" = true ] && [ "$(cat "$marks/user-$user" 2> /dev/null)" != "$(id -u "$user"):$(getent passwd "$user" | cut -d: -f6)" ]; then
-    refuse "$user was on the server before, so purge_on_destroy cannot delete it. Leave purge_on_destroy out, or use another user."
+  if [ "$purge" = true ] && [ "$(getent passwd "$user" | cut -d: -f5)" != "$comment" ]; then
+    refuse "$user has no mark of this resource, so purge_on_destroy cannot delete it. Leave purge_on_destroy out, or use another user."
+  fi
+else
+  home=$(useradd -D | sed -n 's/^HOME=//p')/$user
+  if [ -e "$home" ] || [ -L "$home" ]; then
+    [ "$purge" = false ] || refuse "$home exists without the user $user, so purge_on_destroy cannot own it. Remove that folder, leave purge_on_destroy out, or use another user."
+    comment=
   fi
 fi
 [ "$disable_rootful" = false ] || refuse_used
@@ -67,10 +85,13 @@ lock=/run/kilatera-docker-rootless.lock
 (umask 077 && : >> "$lock")
 exec 9> "$lock"
 flock 9
-mkdir -p "$marks"
+if [ ! -e "$mark" ] && without_docker; then
+  : > "$mark"
+  trap undo_first_install EXIT
+fi
 
 missing=
-for package in docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras uidmap dbus-user-session slirp4netns iproute2 iptables; do
+for package in $docker_packages uidmap dbus-user-session slirp4netns iproute2 iptables; do
   has "$package" || missing="$missing $package"
 done
 if [ -n "$missing" ]; then
@@ -78,7 +99,6 @@ if [ -n "$missing" ]; then
   if ! apt-cache policy docker-ce | grep -q 'Candidate: [0-9]'; then
     apt install --no-install-recommends ca-certificates curl
     mkdir -p /etc/apt/keyrings
-    : > "$marks/repository"
     curl -fsSL --proto '=https' --retry 3 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
     chmod 0644 /etc/apt/keyrings/docker.asc
     put /etc/apt/sources.list.d/docker.sources << S
@@ -92,17 +112,13 @@ S
     apt update
   fi
   has docker-ce || : > "$unfinished_install"
-  if absent docker-ce || [ -e "$marks/packages" ]; then
-    for package in $missing; do
-      case $package in docker-* | containerd.io) echo "$package" >> "$marks/packages" ;; esac
-    done
-  fi
   # shellcheck disable=SC2086
   apt install --no-install-recommends --no-upgrade --no-remove $missing || {
-    ! absent docker-ce || rm -f "$unfinished_install" "$marks/packages"
+    ! absent docker-ce || rm -f "$unfinished_install"
     exit 1
   }
 fi
+trap - EXIT
 # Nobody asked for the root daemon that the package starts, so it goes off unless it is already in use.
 if [ -e "$unfinished_install" ]; then
   containers=$(root_containers)
@@ -115,8 +131,7 @@ echo nf_tables | put /etc/modules-load.d/docker-rootless.conf
 modprobe nf_tables
 
 if ! id "$user" > /dev/null 2>&1; then
-  useradd --create-home --shell /usr/sbin/nologin "$user"
-  getent passwd "$user" | cut -d: -f3,6 > "$marks/user-$user"
+  useradd --create-home --shell /usr/sbin/nologin --comment "$comment" "$user"
 fi
 uid=$(id -u "$user")
 home=$(getent passwd "$user" | cut -d: -f6)

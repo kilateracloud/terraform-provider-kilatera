@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-stack|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
+# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-purge|rootless-stack|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
 # shellcheck disable=SC2016
 set -euo pipefail
 part="${1:-}"
 ubuntu="${UBUNTU:-26.04}"
 case "${part}" in
-  provider | postgres | rootless | rootless-stack | rootless-postgres) ;;
+  provider | postgres | rootless | rootless-purge | rootless-stack | rootless-postgres) ;;
   *) sed -n 2p "$0" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
@@ -28,8 +28,10 @@ rclone="$(grep -oE 'rclone/rclone:[^"]+@sha256:[a-f0-9]+' modules/postgres/varia
 
 ssh-keygen -q -t ed25519 -N '' -f "${dir}/key"
 if [[ "${part}" = rootless* ]]; then
-  packages=true
+  packages=true volumes=(-v /var/lib/docker -v /var/lib/containerd)
   [ "${part}" != rootless ] || packages=false
+  # The folders of Docker must be absent before an apply, and gone after a purge.
+  [ "${part}" != rootless-purge ] || { packages=false; volumes=(-v /var/lib); }
   docker build -q -t "${name}:local" --build-arg "ubuntu=${ubuntu}" --build-arg "packages=${packages}" - > /dev/null <<'D'
 ARG ubuntu
 FROM ubuntu:${ubuntu}
@@ -45,7 +47,7 @@ RUN ! "${packages}" || { set -e; apt-get install -y -q --no-install-recommends c
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 D
-  docker run -d --name "${name}" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v /var/lib/docker -v /var/lib/containerd -v /home -p 127.0.0.1::22 "${name}:local" > /dev/null
+  docker run -d --name "${name}" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp "${volumes[@]}" -v /home -p 127.0.0.1::22 "${name}:local" > /dev/null
   for _ in $(seq 30); do on 'systemctl is-system-running 2> /dev/null | grep -qE "running|degraded"' && break; sleep 1; done
   # The kernel of the container host has nf_tables, but the container lacks the file that says so.
   on 'd="/lib/modules/$(uname -r)"; mkdir -p "$d"; echo kernel/net/netfilter/nf_tables.ko > "$d/modules.builtin"; touch "$d/modules.order"; depmod 2> /dev/null'
@@ -82,10 +84,11 @@ export PATH="${dir}/bin:${PATH}"
 acceptance() {
   TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v terraform)" KILATERA_TEST_CONTAINER="${name}" KILATERA_TEST_IMAGE="${image%@*}" go test ./... -count=1 -timeout 20m "$@"
 }
-if [ "${part}" = rootless ] || [ "${part}" = rootless-stack ]; then
+if [[ "${part}" = rootless* && "${part}" != rootless-postgres ]]; then
   echo "== ${part}"
-  test='TestAccDockerRootless(Refuses|Purge)?'
-  [ "${part}" = rootless ] || test='TestAccDockerRootless(PurgeKeepsDocker|Stack)'
+  test='TestAccDockerRootless(Refuses)?'
+  [ "${part}" != rootless-stack ] || test=TestAccDockerRootlessStack
+  [ "${part}" != rootless-purge ] || test='TestAccDockerRootlessPurge(KeepsDocker)?'
   docker image inspect "${image}" > /dev/null 2>&1 || docker pull -q "${image}" > /dev/null
   KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run "^${test}\$"
   exit
