@@ -99,13 +99,13 @@ Keep secrets out of the state:
 ```text
 terraform-provider-kilatera/
 ├── .githooks/            # secret check before a commit
-├── .github/              # tests, the release of a tag, pull request template
+├── .github/              # tests, the release of a tag, updates of libraries, pull request template
 ├── docs/                 # written by make docs, never by hand
 ├── examples/             # examples that go into docs/
 ├── internal/provider/    # the provider: a file per resource, and its tests
 │   └── scripts/          # longer scripts that run on the server
 ├── modules/postgres/     # Postgres with backups, made with this provider
-├── tests/                # starts a server in a container and tests on it
+├── tests/                # starts a server in a container and tests on it, and installs the packages
 └── main.go
 ```
 
@@ -115,7 +115,7 @@ terraform-provider-kilatera/
 make test
 ```
 
-It runs every test, on servers in containers, and needs Docker. CI runs the rootless tests on Ubuntu 24.04 too. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
+It runs every test, on servers in containers, and needs Docker. CI runs the rootless tests on Ubuntu 24.04 too. It also builds the packages of a release and installs one with `terraform init`. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
 
 ## Deployment
 
