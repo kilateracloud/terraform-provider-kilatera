@@ -3,12 +3,12 @@
 page_title: "kilatera_docker_rootless Resource - kilatera"
 subcategory: ""
 description: |-
-  Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data.
+  Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.
 ---
 
 # kilatera_docker_rootless (Resource)
 
-Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data.
+Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.
 
 ## Example Usage
 
@@ -50,6 +50,7 @@ resource "kilatera_compose_stack" "web" {
 - `disable_rootful` (Boolean) Stops the root daemon that the server already had, and keeps it off. Refused while it has containers. A server without Docker never gets a root daemon. Default false.
 - `memory_max` (String) Memory for the daemon and all its containers together, such as 2G. Default infinity.
 - `memory_swap_max` (String) Swap for the daemon and all its containers together, such as 512M. Default infinity.
+- `purge_on_destroy` (Boolean) Makes a destroy, or a change of user, also delete the user with its home, and so every image, container and volume of its daemon. With the last such user it also removes the Docker packages and settings that this resource installed. A Docker that the server already had stays. Refused for a user that the server already had, and when the root daemon has containers or volumes. Apply it before the destroy. Never set it for a server with data that you need. Default false.
 
 ### Read-Only
 

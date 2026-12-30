@@ -84,8 +84,8 @@ acceptance() {
 }
 if [ "${part}" = rootless ] || [ "${part}" = rootless-stack ]; then
   echo "== ${part}"
-  test='TestAccDockerRootless(Refuses)?'
-  [ "${part}" = rootless ] || test=TestAccDockerRootlessStack
+  test='TestAccDockerRootless(Refuses|Purge)?'
+  [ "${part}" = rootless ] || test='TestAccDockerRootless(PurgeKeepsDocker|Stack)'
   docker image inspect "${image}" > /dev/null 2>&1 || docker pull -q "${image}" > /dev/null
   KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run "^${test}\$"
   exit

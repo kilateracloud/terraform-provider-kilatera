@@ -18,7 +18,7 @@ Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resou
 
 How it behaves:
 
-- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay.
+- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_docker_rootless`, which is off by default.
 - **A plan reads the server.** It shows what somebody changed by hand.
 - **Docker runs as root or rootless.** `docker_host` of a stack and `rootless` of the Postgres module take the daemon of `kilatera_docker_rootless`.
 - **A path through a symbolic link is refused** for a folder, a file and a password.

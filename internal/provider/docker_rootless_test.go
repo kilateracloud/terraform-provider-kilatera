@@ -293,3 +293,76 @@ runuser -u apps -- ln -sf /var/run/docker.sock /run/user/$u/docker.sock`)
 		},
 	})
 }
+
+const everyDockerFile = `ls -d /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc /etc/modules-load.d/docker-rootless.conf /etc/systemd/system/user@.service.d/delegate.conf /etc/systemd/system/user-*.slice.d /var/lib/kilatera-docker-rootless 2> /dev/null || true`
+
+// It runs after TestAccDockerRootless, which leaves the packages, the user apps and their marks.
+func TestAccDockerRootlessPurge(t *testing.T) {
+	daemon := func(name, more string) string {
+		return strings.Replace(rootless(name, "purge_on_destroy = true\n  "+more), `"r"`, fmt.Sprintf("%q", name), 1)
+	}
+	both := direct(daemon("apps", "") + daemon("second", ""))
+	installed := expectOn(t, `dpkg-query -W -f '${db:Status-Status} ' docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras`, "installed installed installed installed installed")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy: resource.ComposeTestCheckFunc(
+			expectOn(t, `command -v docker dockerd containerd || true; id second 2> /dev/null || true; ls -d /home/second 2> /dev/null || true; grep ^second: /etc/subuid /etc/subgid || true`, ""),
+			expectOn(t, everyDockerFile, ""),
+			expectOn(t, `id -nu mine; cat /home/mine/keep; dpkg-query -W -f '${db:Status-Status}' uidmap; systemctl is-active ssh.service`, "mine\nkeep\ninstalledactive")),
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() { on(t, `useradd -m mine; echo keep > /home/mine/keep`) },
+				Config:    direct(daemon("mine", "")), ExpectError: regexp.MustCompile(`mine\s+was\s+on\s+the\s+server\s+before`),
+			},
+			{Config: both, Check: installed},
+			{ResourceName: "kilatera_docker_rootless.second", ImportState: true, ImportStateId: "second", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "user", ImportStateVerifyIgnore: []string{"purge_on_destroy"}},
+			{
+				PreConfig: func() {
+					loadImage(t, rootlessDocker)
+					on(t, rootlessDocker+`docker run -d --init --name probe2 --user 1000 -v probe2:/data `+os.Getenv("KILATERA_TEST_IMAGE")+` sleep 100000`)
+				},
+				Config: direct(daemon("second", "")),
+				Check: resource.ComposeTestCheckFunc(installed,
+					expectOn(t, `id apps 2> /dev/null || true; ls -d /home/apps 2> /dev/null || true; ls /var/lib/systemd/linger; ls /etc/systemd/system/user-*.slice.d`, "second\nkilatera.conf"),
+					expectOn(t, `DOCKER_HOST=unix:///run/user/$(id -u second)/docker.sock docker info -f '{{.ServerVersion}}' > /dev/null && echo answers`, "answers")),
+			},
+			{
+				PreConfig: func() {
+					on(t, "systemctl start docker.service")
+					loadImage(t, rootDocker)
+					on(t, rootDocker+`docker run -d --init --name old `+os.Getenv("KILATERA_TEST_IMAGE")+` sleep 100000; docker stop -t 1 old; systemctl stop docker.socket docker.service`)
+				},
+				Config: direct(daemon("second", "")), Destroy: true, ExpectError: regexp.MustCompile(`root\s+daemon\s+has\s+containers`),
+			},
+			{
+				PreConfig: func() {
+					on(t, `systemctl start docker.service; `+rootDocker+`docker rm old; docker volume prune -af > /dev/null; systemctl stop docker.socket docker.service
+mkdir -p /tmp/n/DEBIAN; printf 'Package: needs-docker\nVersion: 1\nArchitecture: all\nDepends: docker-ce\nMaintainer: test\nDescription: test\n' > /tmp/n/DEBIAN/control
+dpkg-deb -b /tmp/n /tmp/n.deb; dpkg -i /tmp/n.deb`)
+				},
+				Config: direct(daemon("second", "")), Destroy: true, ExpectError: regexp.MustCompile(`Another\s+package\s+needs`),
+			},
+			{
+				PreConfig: func() {
+					on(t, `dpkg -P needs-docker`)
+					if err := expectOn(t, `DOCKER_HOST=unix:///run/user/$(id -u second)/docker.sock docker info > /dev/null && echo answers`, "answers")(nil); err != nil {
+						t.Fatalf("a refused destroy changed the server: %v", err)
+					}
+					on(t, `echo 'DPkg::Pre-Invoke {"exit 1";};' > /etc/apt/apt.conf.d/99break`)
+				},
+				Config: direct(daemon("second", "")), Destroy: true, ExpectError: regexp.MustCompile("Pre-Invoke"),
+			},
+			{PreConfig: func() { on(t, "rm /etc/apt/apt.conf.d/99break; id second") }, Config: direct(daemon("second", "")), Destroy: true},
+		},
+	})
+}
+
+func TestAccDockerRootlessPurgeKeepsDocker(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy: resource.ComposeTestCheckFunc(
+			expectOn(t, `id guest 2> /dev/null || true; ls -d /home/guest 2> /dev/null || true`, ""),
+			expectOn(t, `dpkg-query -W -f '${db:Status-Status} ' docker-ce docker-ce-rootless-extras; ls /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc`, "installed installed /etc/apt/keyrings/docker.asc\n/etc/apt/sources.list.d/docker.sources")),
+		Steps: []resource.TestStep{{Config: direct(rootless("guest", "purge_on_destroy = true"))}},
+	})
+}
