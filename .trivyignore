@@ -1,0 +1,5 @@
+# The newest images still have these. Look again when the date passes.
+# busybox wget: no script of the module uses wget.
+CVE-2026-124747 exp:2027-01-31
+# rclone: a bad DNS answer can at most stop the copy of a dump.
+CVE-2026-97044 exp:2027-01-31
