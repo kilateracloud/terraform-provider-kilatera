@@ -15,7 +15,7 @@ lint: scan ## Check the code, without a server
 
 scan: ## Check the shell scripts, and look for secrets
 	gitleaks git --redact --ignore-gitleaks-allow --no-banner --log-level warn --report-format template --report-template .github/gitleaks.tmpl --report-path - .
-	shellcheck .githooks/pre-commit tests/run.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
+	shellcheck .githooks/pre-commit tests/*.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
 
 vuln: ## Look for known security holes in the libraries
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
