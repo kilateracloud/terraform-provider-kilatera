@@ -8,8 +8,8 @@ This repository holds a Terraform provider that manages Linux servers over SSH, 
 
 **Behavior of the provider**
 
-- **Passwords stay on the server.** A password never reaches the plan, the state, the output or a log: CI job `server`.
-- **A destroy keeps data.** It removes a folder only if the folder is empty. Volumes, users and packages stay: CI job `server`.
+- **Passwords and private keys stay on the server.** They never reach the plan, the state, the output or a log: CI job `server`.
+- **A destroy keeps data.** It removes a folder only if the folder is empty. Volumes, users and packages stay, unless the owner of the server sets `purge_on_destroy` first: CI job `server`.
 - **A plan reads the server.** It shows a change that a person made by hand: CI job `server`.
 - **A script gets values as arguments or on stdin.** No value is part of the script text: checked in review.
 - **A refusal comes before the first change on the server:** CI job `server`, and checked in review.
@@ -38,8 +38,8 @@ This repository holds a Terraform provider that manages Linux servers over SSH, 
 - **The libraries have no known security holes:** `make vuln`, in CI job `test`.
 - **The docs agree with the code:** `make docs` gives no difference in `docs/`, in CI job `test`.
 - **The tests on a server in a container pass:** `make test`, in CI job `server`, which also runs the rootless tests on Ubuntu 24.04.
-- **The shell scripts pass ShellCheck:** `make scan`, in CI job `scan` and `make lint`.
-- **The commits contain no secrets:** `make scan`, in CI job `scan` and `make lint`, and the pre-commit hook after `make hooks`.
+- **The shell scripts pass ShellCheck:** `make scan`, in CI job `test` and `make lint`.
+- **The commits contain no secrets:** `make scan`, in CI job `test` and `make lint`, and the pre-commit hook after `make hooks`.
 - **`README.md` and `CHANGELOG.md` change with what users see:** checked in review.
 
 **This file**
