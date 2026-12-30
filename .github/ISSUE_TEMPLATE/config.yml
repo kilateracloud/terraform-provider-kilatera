@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security problem
-    url: https://github.com/nandahadymulya/terraform-provider-kilatera/security/advisories/new
+    url: https://github.com/kilateracloud/terraform-provider-kilatera/security/advisories/new
     about: Report it here, where only the owner can read it. Do not open an issue.

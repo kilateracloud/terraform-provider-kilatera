@@ -36,6 +36,6 @@ docs: ## Write docs/ from the code and examples/
 	go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@v0.25.0 generate --provider-name kilatera
 
 test: ## Run every test on a server in a container; needs Docker
-	$(MAKE) -j3 test-provider test-postgres test-rootless test-rootless-stack test-rootless-postgres
+	$(MAKE) -j3 test-provider test-postgres test-rootless test-rootless-purge test-rootless-stack test-rootless-stack-hang test-rootless-postgres
 test-%:
 	tests/run.sh $*

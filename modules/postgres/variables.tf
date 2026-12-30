@@ -43,7 +43,7 @@ variable "databases" {
 }
 
 variable "directory" {
-  description = "Folder on the server for the data, the dumps, the passwords and the Compose file."
+  description = "Folder on the server for the data, the dumps, the passwords, the certificate and the Compose file."
   type        = string
   default     = "/mnt/postgres"
 
@@ -121,6 +121,12 @@ variable "offsite" {
 
 variable "password_rotation" {
   description = "Any text, such as a date. Another text makes new passwords for every database and the backup role, and restarts Postgres. The applications then need the new ones."
+  type        = string
+  default     = null
+}
+
+variable "certificate_rotation" {
+  description = "Any text, such as a date. Another text makes a new key and certificate for TLS, and restarts Postgres. Passwords stay."
   type        = string
   default     = null
 }

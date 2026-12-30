@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-stack|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
+# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-purge|rootless-stack|rootless-stack-hang|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
 # shellcheck disable=SC2016
 set -euo pipefail
 part="${1:-}"
 ubuntu="${UBUNTU:-26.04}"
 case "${part}" in
-  provider | postgres | rootless | rootless-stack | rootless-postgres) ;;
+  provider | postgres | rootless | rootless-purge | rootless-stack | rootless-stack-hang | rootless-postgres) ;;
   *) sed -n 2p "$0" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
@@ -28,8 +28,10 @@ rclone="$(grep -oE 'rclone/rclone:[^"]+@sha256:[a-f0-9]+' modules/postgres/varia
 
 ssh-keygen -q -t ed25519 -N '' -f "${dir}/key"
 if [[ "${part}" = rootless* ]]; then
-  packages=true
+  packages=true volumes=(-v /var/lib/docker -v /var/lib/containerd)
   [ "${part}" != rootless ] || packages=false
+  # The folders of Docker must be absent before an apply, and gone after a purge.
+  [ "${part}" != rootless-purge ] || { packages=false; volumes=(-v /var/lib); }
   docker build -q -t "${name}:local" --build-arg "ubuntu=${ubuntu}" --build-arg "packages=${packages}" - > /dev/null <<'D'
 ARG ubuntu
 FROM ubuntu:${ubuntu}
@@ -45,7 +47,7 @@ RUN ! "${packages}" || { set -e; apt-get install -y -q --no-install-recommends c
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 D
-  docker run -d --name "${name}" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp -v /var/lib/docker -v /var/lib/containerd -v /home -p 127.0.0.1::22 "${name}:local" > /dev/null
+  docker run -d --name "${name}" --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp "${volumes[@]}" -v /home -p 127.0.0.1::22 "${name}:local" > /dev/null
   for _ in $(seq 30); do on 'systemctl is-system-running 2> /dev/null | grep -qE "running|degraded"' && break; sleep 1; done
   # The kernel of the container host has nf_tables, but the container lacks the file that says so.
   on 'd="/lib/modules/$(uname -r)"; mkdir -p "$d"; echo kernel/net/netfilter/nf_tables.ko > "$d/modules.builtin"; touch "$d/modules.order"; depmod 2> /dev/null'
@@ -82,10 +84,12 @@ export PATH="${dir}/bin:${PATH}"
 acceptance() {
   TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v terraform)" KILATERA_TEST_CONTAINER="${name}" KILATERA_TEST_IMAGE="${image%@*}" go test ./... -count=1 -timeout 20m "$@"
 }
-if [ "${part}" = rootless ] || [ "${part}" = rootless-stack ]; then
+if [[ "${part}" = rootless* && "${part}" != rootless-postgres ]]; then
   echo "== ${part}"
   test='TestAccDockerRootless(Refuses)?'
-  [ "${part}" = rootless ] || test=TestAccDockerRootlessStack
+  [ "${part}" != rootless-stack ] || test=TestAccDockerRootlessStack
+  [ "${part}" != rootless-stack-hang ] || test=TestAccDockerRootlessStackHang
+  [ "${part}" != rootless-purge ] || test='TestAccDockerRootlessPurge(KeepsDocker)?'
   docker image inspect "${image}" > /dev/null 2>&1 || docker pull -q "${image}" > /dev/null
   KILATERA_TEST_IMAGE_FROM="${image}" acceptance -run "^${test}\$"
   exit
@@ -111,7 +115,7 @@ fi
 
 echo "== modules/postgres"
 platform="$(go env GOOS)_$(go env GOARCH)"
-go build -ldflags '-X main.version=0.1.0' -o "${dir}/mirror/registry.terraform.io/nandahadymulya/kilatera/0.1.0/${platform}/terraform-provider-kilatera_v0.1.0" .
+go build -ldflags '-X main.version=0.2.0' -o "${dir}/mirror/registry.terraform.io/kilateracloud/kilatera/0.2.0/${platform}/terraform-provider-kilatera_v0.2.0" .
 printf 'provider_installation {\n  filesystem_mirror {\n    path = "%s/mirror"\n  }\n}\n' "${dir}" > "${dir}/terraformrc"
 export TF_CLI_CONFIG_FILE="${dir}/terraformrc" TF_DATA_DIR="${dir}/data" TF_IN_AUTOMATION=1
 # A copy, because two parts at once would share the lock file.
@@ -133,9 +137,18 @@ refuses() {
 }
 # sql <database> <user> <statement>: over the network, as an application does.
 sql() {
-  on "docker run --rm --network db-postgres-$1 -e PGPASSWORD=\"\$(cat /mnt/postgres/secrets/databases/$1)\" ${image%@*} psql -h db-postgres -U $2 -d ${4:-$1} -tAc \"$3\"" 2>&1
+  on "docker run --rm --network db-postgres-${1//_/-} -e PGPASSWORD=\"\$(cat /mnt/postgres/secrets/databases/$1)\" ${image%@*} psql -h db-postgres -U $2 -d ${4:-$1} -tAc \"$3\"" 2>&1
 }
 sql_refused() { local out; if out="$(sql "$@")"; then echo "it was accepted" >&2; return 1; fi; grep -qE "$5" <<< "${out}" || { echo "${out}" >&2; return 1; }; }
+# tls <options>: t when a connection of an application uses TLS. stdin is the certificate to trust.
+tls() {
+  on 'docker run --rm -i --network db-postgres-a-db -e PGPASSWORD="$(cat /mnt/postgres/secrets/databases/a_db)" -e CONN="host=db-postgres user=a_usdb dbname=a_db $1" "$0" sh -c "cat > /tmp/ca.crt; exec psql \"\$CONN\" -tAc \"select ssl from pg_stat_ssl where pid = pg_backend_pid()\""' "${image%@*}" "$1" 2>&1
+}
+served() { tls 'sslmode=verify-full sslrootcert=/tmp/ca.crt' < "$1"; }
+not_served() { local out; if out="$(served "$1")"; then echo "it was accepted" >&2; return 1; fi; grep -q 'certificate verify failed' <<< "${out}" || { echo "${out}" >&2; return 1; }; }
+label() { on 'docker inspect -f "{{index .Config.Labels \"certificate\"}}" db-postgres'; }
+# Keeps lines of the key in a file, so that no process gets them as an argument.
+remember_key() { on 'sed -n "8,12p" /mnt/postgres/secrets/tls/server.key' >> "${dir}/keys"; }
 
 owner=70:70
 if [ "${part}" = rootless-postgres ]; then
@@ -154,6 +167,19 @@ check "nothing was made" on '! test -e /mnt/postgres'
 # A crypt remote over a folder of the offsite container stands in for R2.
 on 'mkdir -p /mnt/postgres/secrets; p="$(docker run --rm "$0" obscure testpassword)"; printf "[backup]\ntype = crypt\nremote = /tmp/remote\npassword = %s\n" "$p" > /mnt/postgres/secrets/rclone.conf; chown "$1" /mnt/postgres/secrets/rclone.conf; chmod 0400 /mnt/postgres/secrets/rclone.conf' "${rclone%@*}" "${owner}"
 
+# The checkout of these tests has no Git history, so this takes TLS out of a copy of the module.
+module="${dir}/modules/postgres"
+mv "${module}" "${dir}/with-tls"
+cp -R "${dir}/with-tls" "${module}"
+sed '/^resource "kilatera_certificate"/,/^}/d' "${dir}/with-tls/main.tf" > "${module}/main.tf"
+sed -E '/^ *(ssl[a-z_]*|PGSSLMODE) /d; /secrets\/tls/d; s/, certificate = kilatera_certificate\.this\.version//' "${dir}/with-tls/compose.tf" > "${module}/compose.tf"
+check "the copy of the module before TLS has none" bash -c '! grep -E "kilatera_certificate|ssl|PGSSLMODE" "$1"/*.tf' _ "${module}"
+ok -var "image=${old}"
+check "before TLS, a connection is plain" test "$(tls sslmode=prefer < /dev/null)" = f
+check "before TLS, an owner stores data" sql a_db a_usdb "create table before_tls as select generate_series(1, 100) n"
+rm -rf "${module}"
+mv "${dir}/with-tls" "${module}"
+
 ok -var "image=${old}"
 check "all three containers are healthy" on 'test "$(docker ps --filter health=healthy -q | wc -l)" = 3'
 check "no port is published" on '! docker ps --format "{{.Ports}}" | grep -q -- "->"'
@@ -162,6 +188,18 @@ check "a database refuses another owner" sql_refused a_db a_usdb "select 1" b_db
 check "the superuser is refused over the network" sql_refused a_db postgres "select 1" a_db "rejects connection"
 check "the connection limit is set" on 'docker exec db-postgres psql -U postgres -tAc "select rolconnlimit from pg_roles where rolname = '"'b_usdb'"'" | grep -qx 7'
 check "a second plan changes nothing" unchanged -var "image=${old}"
+check "an update from the version without TLS keeps the data" test "$(sql a_db a_usdb 'select count(*) from before_tls')" = 100
+check "sslmode=require works" test "$(tls sslmode=require < /dev/null)" = t
+check "a plain connection still works" test "$(tls sslmode=disable < /dev/null)" = f
+check "TLS 1.2 is the oldest" on 'docker exec db-postgres psql -U postgres -tAc "show ssl_min_protocol_version" | grep -qx TLSv1.2'
+check "the backup container requires TLS" on '[ "$(docker exec db-postgres-backup printenv PGSSLMODE)" = require ]'
+check "the key belongs to Postgres, mode 0400" test "$(on 'stat -c "%u:%g %a" /mnt/postgres/secrets/tls/server.key')" = "${owner} 400"
+check "the certificate is mounted read only" on 'docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/run/secrets/tls\"}}{{.RW}}{{end}}{{end}}" db-postgres | grep -qx false'
+on 'cat /mnt/postgres/secrets/tls/server.crt' > "${dir}/first.crt"
+remember_key
+check "Postgres serves this certificate, for its name" test "$(served "${dir}/first.crt")" = t
+first_label="$(label)"
+check "the version of the certificate is in the state and the label" bash -c '[ -n "$1" ] && grep -qF "$1" "$2"' _ "${first_label}" "${dir}/terraform.tfstate"
 
 tf plan "${state[@]}" > "${dir}/out"
 check "the plan of a patch shows the image and touches only the stack" bash -c 'grep -q "17.11-alpine" "$1" && grep -q "17.12-alpine" "$1" && grep -q "0 to add, 1 to change, 0 to destroy" "$1"' _ "${dir}/out"
@@ -186,6 +224,15 @@ on 'head -c 32 /dev/urandom | od -An -v -tx1 | tr -d " \n" > /tmp/new; cat /tmp/
 ok "${three[@]}"
 check "a password changed by hand too" test "$(sql a_db a_usdb 'select 1')" = 1
 before="$(on 'cat /mnt/postgres/secrets/databases/a_db')"
+ok "${three[@]}" -var certificate_rotation=2
+on 'cat /mnt/postgres/secrets/tls/server.crt' > "${dir}/second.crt"
+remember_key
+check "a rotation gives another certificate" bash -c '! cmp -s "$1" "$2"' _ "${dir}/first.crt" "${dir}/second.crt"
+check "which works" test "$(tls sslmode=require < /dev/null)" = t -a "$(served "${dir}/second.crt")" = t
+check "in place of the old one" not_served "${dir}/first.crt"
+check "with another version in the label" test "$(label)" != "${first_label}"
+check "and the same passwords" test "$(on 'cat /mnt/postgres/secrets/databases/a_db')" = "${before}"
+export TF_VAR_certificate_rotation=2
 ok "${three[@]}" -var rotation=2
 check "a rotation makes another password, which works" test "$(sql a_db a_usdb 'select 1')" = 1 -a "$(on 'cat /mnt/postgres/secrets/databases/a_db')" != "${before}"
 on 'docker stop db-postgres > /dev/null'
@@ -193,6 +240,7 @@ ok "${three[@]}" -var rotation=2
 check "a stopped database comes back" test "$(sql a_db a_usdb 'select count(*) from t')" = 1000
 check "and then nothing changes" unchanged "${three[@]}" -var rotation=2
 check "no password is in the output or the state" bash -c 'for f in backup.password databases/a_db databases/c_db; do ! grep -qF "$(docker exec "$1" cat "/mnt/postgres/secrets/$f")" "$2" "$3" || exit 1; done' _ "${name}" "${dir}/all" "${dir}/terraform.tfstate"
+check "no key is in the output or the state" bash -c '[ "$(wc -l < "$1")" -eq 10 ] && ! grep -qF -f "$1" "$2" "$3" && ! grep -q "PRIVATE KEY" "$2" "$3"' _ "${dir}/keys" "${dir}/all" "${dir}/terraform.tfstate"
 check "it stops within 30 seconds, without being killed" on 'cd /mnt/postgres && timeout 30 docker compose stop 2> /dev/null && ! docker ps -a --format "{{.Status}}" | grep -q "(137)"'
 tf destroy -auto-approve "${state[@]}" "${three[@]}" > "${dir}/out" 2>&1 || { cat "${dir}/out" >&2; exit 1; }
 check "a destroy keeps the data and the dumps" on 'test -f /mnt/postgres/data/pgdata/PG_VERSION && ls /mnt/postgres/backups/a_db-*.dump > /dev/null && test -z "$(docker ps -aq 2> /dev/null)"'

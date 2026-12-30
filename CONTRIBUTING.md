@@ -58,8 +58,8 @@ After two failed attempts at the same problem, it stops and explains what it tri
 - `make scan` and the pre-commit hook refuse a file that can hide a problem from them, such as `.gitleaksignore`, `.shellcheckrc` or `.gitattributes`.
 - `make semgrep` and `make trivy` need Docker. CI runs Semgrep on each pull request, and Trivy once a week and when the images of the Postgres module change. A red Trivy does not block a merge, so look at it.
 - If Semgrep is wrong, put `nosemgrep: <rule> -- <reason>` in a comment on that line.
-- To run one part, use `make test-<part>`: `provider`, `postgres`, `rootless`, `rootless-stack` or `rootless-postgres`.
-- The rootless parts use Ubuntu 26.04. CI also runs them on 24.04. To do that yourself, use `UBUNTU=24.04 make test-rootless`.
+- To run one part, use `make test-<part>`: `provider`, `postgres`, `rootless`, `rootless-purge`, `rootless-stack`, `rootless-stack-hang` or `rootless-postgres`.
+- The rootless parts use Ubuntu 26.04. After a merge and before a release, CI also runs them on 24.04. To do that yourself, use `UBUNTU=24.04 make test-rootless`.
 
 Branch names, in lowercase with hyphens ([Conventional Branch](https://conventionalbranch.org/#branch-naming-prefixes)):
 

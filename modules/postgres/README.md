@@ -10,7 +10,7 @@ provider "kilatera" {
 }
 
 module "postgres" {
-  source = "git::https://github.com/nandahadymulya/terraform-provider-kilatera.git//modules/postgres?ref=v0.1.0"
+  source = "git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=v0.2.0"
 
   databases = {
     example_db = { owner = "example_usdb" }
@@ -20,10 +20,10 @@ module "postgres" {
 
 ## First time on a server
 
-The server needs Docker with the Compose plugin, as root or [rootless](#rootless-docker).
+The server needs Docker with the Compose plugin, as root or [rootless](#rootless-docker). It also needs the `openssl` program, which makes the [certificate](#tls).
 
 1. Put `rclone.conf` on the server ([Offsite copies](#offsite-copies)). The plan stops without it.
-2. Apply. It makes the folders and passwords, then starts everything and waits until it is healthy.
+2. Apply. It makes the folders, passwords and certificate, then starts everything and waits until it is healthy.
 3. Try a [restore](#restore) before real data goes in.
 
 On the server, in `/mnt/postgres`: `data`, `backups`, `secrets`, and the Compose file and scripts of this module.
@@ -59,7 +59,33 @@ module "postgres" {
 
 ## Connecting an application
 
-The application joins the network `db-postgres-<database>` and uses `postgres://<owner>:<password>@db-postgres:5432/<database>`. The password is in `/mnt/postgres/secrets/databases/<database>`. No port is published, and the superuser works only inside the container: `docker exec -it db-postgres psql -U postgres`.
+The application joins the network `db-postgres-<database>`, with a hyphen for each underscore, such as `db-postgres-shop-db` for `shop_db`, and uses `postgres://<owner>:<password>@db-postgres:5432/<database>?sslmode=require`. The password is in `/mnt/postgres/secrets/databases/<database>`. No port is published, and the superuser works only inside the container: `docker exec -it db-postgres psql -U postgres`.
+
+## TLS
+
+From version 0.2.0, Postgres accepts TLS 1.2 or newer. The server needs `openssl`. Add `sslmode=require` to the URL of each application. The backup container uses it too.
+
+Connections without TLS stay possible in this version. Thus an application that does not use TLS continues to work after the update.
+
+Some drivers check the certificate also with `sslmode=prefer` or `sslmode=require`. One example is node-postgres. `libpq` does the same with `sslmode=require` when the file `~/.postgresql/root.crt` exists. These drivers refuse the self-signed certificate. For such a driver, use `verify-full` as this section shows, or the setting of the driver that skips the check.
+
+What `sslmode=require` does and does not prove:
+
+- It makes sure that the connection is encrypted. A person who only listens on the network cannot read the data.
+- It does not prove that the application talks to this Postgres. The application accepts any certificate, so an attacker on the network path can pretend to be Postgres.
+- It applies only to the application that sets it. Other applications can still connect without TLS.
+
+The server makes a private key and a self-signed certificate for the name `db-postgres`. They are in `/mnt/postgres/secrets/tls`, as `server.key` and `server.crt`. The key stays on the server and is not in the Terraform state.
+
+To also check the identity of Postgres, give the application a copy of `server.crt`. Then use `sslmode=verify-full&sslrootcert=<path of the copy>`.
+
+### Renew the certificate
+
+The certificate is valid for 825 days. Nothing renews it automatically, and nothing warns before it expires. `openssl x509 -noout -enddate -in /mnt/postgres/secrets/tls/server.crt` shows the end date.
+
+1. Change `certificate_rotation` to a new text, such as the date.
+2. Apply. The server makes a new key and certificate, and Postgres restarts. The passwords stay the same.
+3. If an application has a copy of `server.crt`, give it the new copy.
 
 ## Offsite copies
 
@@ -98,5 +124,7 @@ docker exec db-postgres-offsite rclone cat backup:<dump> |
   docker exec -i db-postgres pg_restore -U postgres -d <database> \
     --exit-on-error --single-transaction --no-owner --role=<owner>
 ```
+
+A new server has a new certificate. Give the new `server.crt` to each application that has a copy.
 
 `db-postgres-backup` and `db-postgres-offsite` turn `unhealthy` when a dump or a copy is late. Watch that from the monitoring of the server.

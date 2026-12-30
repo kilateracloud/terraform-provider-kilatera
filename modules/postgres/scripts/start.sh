@@ -11,6 +11,7 @@ if [ ! -d "$PGDATA" ]; then
   mv "$PGDATA.new" "$PGDATA"
 fi
 # The first match counts: the superuser stays off the network, even if it gets a password.
+# host takes connections with and without TLS, so that applications from before TLS still work.
 cat > "$PGDATA/pg_hba.conf" <<HBA
 local all all peer
 host all postgres all reject

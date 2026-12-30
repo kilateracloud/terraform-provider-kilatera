@@ -3,12 +3,12 @@
 page_title: "kilatera_docker_rootless Resource - kilatera"
 subcategory: ""
 description: |-
-  Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data.
+  Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.
 ---
 
 # kilatera_docker_rootless (Resource)
 
-Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data.
+Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.
 
 ## Example Usage
 
@@ -50,6 +50,7 @@ resource "kilatera_compose_stack" "web" {
 - `disable_rootful` (Boolean) Stops the root daemon that the server already had, and keeps it off. Refused while it has containers. A server without Docker never gets a root daemon. Default false.
 - `memory_max` (String) Memory for the daemon and all its containers together, such as 2G. Default infinity.
 - `memory_swap_max` (String) Swap for the daemon and all its containers together, such as 512M. Default infinity.
+- `purge_on_destroy` (Boolean) Makes a destroy, a replace or a change of user also delete the user with its home, and so every image, container and volume of its daemon. The plan warns before a destroy or a change of user, but not for -replace or taint. To move to another user safely, make it in a second resource first, because a change of user deletes the old one before it makes the new one. With the last such user, it also removes the Docker packages and settings, and /var/lib/docker and /var/lib/containerd with the images and data of the root daemon. Docker stays, without a message, when 0.1.0 installed it, or when any one of its packages, folders or settings was on the server before the first apply: one of the packages docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin and docker-ce-rootless-extras, /var/lib/docker or /var/lib/containerd (even empty or mounted), /etc/docker/daemon.json, /etc/apt/sources.list.d/docker.sources, /etc/apt/keyrings/docker.asc, /etc/systemd/system/user@.service.d/delegate.conf or /etc/modules-load.d/docker-rootless.conf. A user that 0.2.0 or newer made with a new home still counts as a user after a destroy without purge, so Docker stays. Any other user counts only while it has the file .config/systemd/user/docker.service in its home. A destroy without purge removes that file, so such a user no longer counts: its data stays in its home, but the Docker packages can go. Refused for a user made by 0.1.0, by somebody else, or with a home that was there before. A home that does not exist counts as deleted, so mount its disk before a destroy. A destroy is also refused when the home is a link, has another owner or holds a mount. When Docker would go, it is refused too if the package docker.io or containerd of Ubuntu is installed, docker.service or containerd.service is enabled, /etc/docker/daemon.json or /var/lib/nerdctl exists, the root daemon has containers or volumes, a mount is below /var/lib/docker or /var/lib/containerd, a Docker package is on hold, or apt would remove or install another package. Helper packages such as uidmap, the group docker and the folder /etc/docker stay, and so do folders outside the home. A later user can get the user numbers that own them, so remove them or change their owner. Apply it before the destroy. Never set it for a server with data that you need. Default false.
 
 ### Read-Only
 

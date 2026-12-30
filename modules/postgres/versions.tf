@@ -3,8 +3,8 @@ terraform {
 
   required_providers {
     kilatera = {
-      source  = "nandahadymulya/kilatera"
-      version = ">= 0.1.0, < 1.0.0"
+      source  = "kilateracloud/kilatera"
+      version = ">= 0.2.0, < 1.0.0"
     }
   }
 }

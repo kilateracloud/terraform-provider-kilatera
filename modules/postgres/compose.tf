@@ -16,6 +16,10 @@ locals {
     log_lock_waits                      = "on"
     # Values of slow statements may be personal data.
     log_parameter_max_length = "0"
+    ssl                      = "on"
+    ssl_cert_file            = "/run/secrets/tls/server.crt"
+    ssl_key_file             = "/run/secrets/tls/server.key"
+    ssl_min_protocol_version = "TLSv1.2"
   }
 
   # A changed script or password has to restart the containers that read it.
@@ -47,7 +51,7 @@ locals {
       BACKUP_USER = var.backup.user
       DATABASES   = join("\n", [for name, db in var.databases : "${name} ${db.owner} ${db.connection_limit}"])
     }
-    labels = { scripts = local.script_labels.postgres, passwords = local.passwords_label }
+    labels = { scripts = local.script_labels.postgres, passwords = local.passwords_label, certificate = kilatera_certificate.this.version }
     # SIGINT is the fast shutdown of Postgres: it ends sessions and writes everything to disk.
     stop_signal       = "SIGINT"
     stop_grace_period = "60s"
@@ -60,6 +64,7 @@ locals {
       "${var.directory}/data:/var/lib/postgresql/data",
       "${var.directory}/secrets/databases:/run/secrets/databases:ro",
       "${var.directory}/secrets/backup.password:/run/secrets/backup.password:ro",
+      "${var.directory}/secrets/tls:/run/secrets/tls:ro",
     ]
     networks = { for network in concat(keys(var.databases), ["backup"]) : network => { aliases = [var.name] } }
     # start.sh opens TCP last, so this stays unhealthy until it has gone through every database.
@@ -80,6 +85,7 @@ locals {
     environment = {
       PGHOST           = var.name
       PGUSER           = var.backup.user
+      PGSSLMODE        = "require"
       INTERVAL_SECONDS = tostring(var.backup.interval_hours * 3600)
       KEEP_DAYS        = tostring(var.backup.keep_days)
       DATABASES        = join("\n", keys(var.databases))
@@ -129,7 +135,7 @@ locals {
     services = merge({ postgres = local.postgres_service, backup = local.backup_service }, local.offsite_services)
     # One for each database, so two applications do not see each other. Internal: Postgres has no way out.
     networks = merge(
-      { for network in concat(keys(var.databases), ["backup"]) : network => { name = "${var.name}-${network}", internal = true } },
+      { for network in concat(keys(var.databases), ["backup"]) : network => { name = "${var.name}-${replace(network, "_", "-")}", internal = true } },
       { for o in var.offsite[*] : "offsite" => { name = "${var.name}-offsite" } },
     )
   })])

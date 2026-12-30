@@ -1,9 +1,13 @@
 #!/bin/sh
-# Arguments: user, memory limit, swap limit, true to stop the root daemon.
+# Arguments: user, memory limit, swap limit, true to stop the root daemon, true if a destroy deletes the user.
 set -eu
-user=$1 memory=$2 swap=$3 disable_rootful=$4
+user=$1 memory=$2 swap=$3 disable_rootful=$4 purge=$5
 root_socket=unix:///var/run/docker.sock
 unfinished_install=/var/lib/kilatera-docker-rootless.installing
+# Exists when this script found the server without Docker, so that a purge deletes nothing else.
+mark=/var/lib/kilatera-docker-rootless
+comment=kilatera-docker-rootless
+docker_packages="docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras"
 
 refuse() { echo "$1" >&2; exit 1; }
 status() { dpkg-query -W -f '${db:Status-Status}' "$1" 2> /dev/null || true; }
@@ -27,6 +31,16 @@ stop_root_docker() {
   systemctl disable --now --quiet docker.socket docker.service
   pgrep -u 0 containerd-shim > /dev/null || systemctl disable --now --quiet containerd.service
   rm -f /var/run/docker.sock
+}
+without_docker() {
+  for package in $docker_packages; do absent "$package" || return 1; done
+  for file in /var/lib/docker /var/lib/containerd /etc/docker/daemon.json /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc \
+    /etc/systemd/system/user@.service.d/delegate.conf /etc/modules-load.d/docker-rootless.conf; do
+    [ ! -e "$file" ] && [ ! -L "$file" ] || return 1
+  done
+}
+undo_first_install() {
+  ! absent docker-ce || rm -f "$unfinished_install" /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc "$mark"
 }
 
 # Everything that can be refused comes before the first change.
@@ -54,6 +68,15 @@ if id "$user" > /dev/null 2>&1; then
   if command -v sudo > /dev/null && LC_ALL=C sudo -n -l -U "$user" | grep -q 'may run the following'; then
     refuse "$user must not have root rights, and sudo gives it some."
   fi
+  if [ "$purge" = true ] && [ "$(getent passwd "$user" | cut -d: -f5)" != "$comment" ]; then
+    refuse "$user has no mark of this resource, so purge_on_destroy cannot delete it. Leave purge_on_destroy out, or use another user."
+  fi
+else
+  home=$(useradd -D | sed -n 's/^HOME=//p')/$user
+  if [ -e "$home" ] || [ -L "$home" ]; then
+    [ "$purge" = false ] || refuse "$home exists without the user $user, so purge_on_destroy cannot own it. Remove that folder, leave purge_on_destroy out, or use another user."
+    comment=
+  fi
 fi
 [ "$disable_rootful" = false ] || refuse_used
 
@@ -62,9 +85,13 @@ lock=/run/kilatera-docker-rootless.lock
 (umask 077 && : >> "$lock")
 exec 9> "$lock"
 flock 9
+if [ ! -e "$mark" ] && without_docker; then
+  : > "$mark"
+  trap undo_first_install EXIT
+fi
 
 missing=
-for package in docker-ce docker-ce-cli containerd.io docker-compose-plugin docker-ce-rootless-extras uidmap dbus-user-session slirp4netns iproute2 iptables; do
+for package in $docker_packages uidmap dbus-user-session slirp4netns iproute2 iptables; do
   has "$package" || missing="$missing $package"
 done
 if [ -n "$missing" ]; then
@@ -91,6 +118,7 @@ S
     exit 1
   }
 fi
+trap - EXIT
 # Nobody asked for the root daemon that the package starts, so it goes off unless it is already in use.
 if [ -e "$unfinished_install" ]; then
   containers=$(root_containers)
@@ -102,7 +130,9 @@ fi
 echo nf_tables | put /etc/modules-load.d/docker-rootless.conf
 modprobe nf_tables
 
-id "$user" > /dev/null 2>&1 || useradd --create-home --shell /usr/sbin/nologin "$user"
+if ! id "$user" > /dev/null 2>&1; then
+  useradd --create-home --shell /usr/sbin/nologin --comment "$comment" "$user"
+fi
 uid=$(id -u "$user")
 home=$(getent passwd "$user" | cut -d: -f6)
 
@@ -118,7 +148,16 @@ MemorySwapMax=$swap
 S
 systemctl daemon-reload
 loginctl enable-linger "$user"
-systemctl start "user@$uid.service"
+# Failed once on systemd 249, probably because an earlier stop was not done.
+tries=1
+until systemctl start "user@$uid.service"; do
+  if [ "$tries" -ge 3 ]; then
+    journalctl --no-pager -n 20 -u "user@$uid.service" >&2 || true
+    refuse "user@$uid.service does not start."
+  fi
+  tries=$((tries + 1))
+  sleep 2
+done
 
 as_user() {
   (cd / && runuser -u "$user" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@") 9>&-

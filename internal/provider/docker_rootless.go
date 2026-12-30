@@ -25,6 +25,11 @@ import (
 //go:embed scripts/docker_rootless.sh
 var dockerRootlessScript string
 
+//go:embed scripts/docker_rootless_destroy.sh
+var dockerRootlessDestroyScript string
+
+const dockerRootlessTimeout = 20 * time.Minute
+
 type dockerRootlessResource struct{ client }
 
 type dockerRootlessModel struct {
@@ -32,6 +37,7 @@ type dockerRootlessModel struct {
 	MemoryMax      types.String `tfsdk:"memory_max"`
 	MemorySwapMax  types.String `tfsdk:"memory_swap_max"`
 	DisableRootful types.Bool   `tfsdk:"disable_rootful"`
+	PurgeOnDestroy types.Bool   `tfsdk:"purge_on_destroy"`
 	UID            types.Int64  `tfsdk:"uid"`
 	DockerHost     types.String `tfsdk:"docker_host"`
 	SubuidStart    types.Int64  `tfsdk:"subuid_start"`
@@ -54,7 +60,7 @@ func limitAttribute(description string) schema.StringAttribute {
 
 func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data.",
+		Description: "Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.",
 		Attributes: map[string]schema.Attribute{
 			"user": schema.StringAttribute{
 				Required:      true,
@@ -68,6 +74,11 @@ func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Optional: true, Computed: true,
 				Default:     booldefault.StaticBool(false),
 				Description: "Stops the root daemon that the server already had, and keeps it off. Refused while it has containers. A server without Docker never gets a root daemon. Default false.",
+			},
+			"purge_on_destroy": schema.BoolAttribute{
+				Optional: true, Computed: true,
+				Default:     booldefault.StaticBool(false),
+				Description: "Makes a destroy, a replace or a change of user also delete the user with its home, and so every image, container and volume of its daemon. The plan warns before a destroy or a change of user, but not for -replace or taint. To move to another user safely, make it in a second resource first, because a change of user deletes the old one before it makes the new one. With the last such user, it also removes the Docker packages and settings, and /var/lib/docker and /var/lib/containerd with the images and data of the root daemon. Docker stays, without a message, when 0.1.0 installed it, or when any one of its packages, folders or settings was on the server before the first apply: one of the packages docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin and docker-ce-rootless-extras, /var/lib/docker or /var/lib/containerd (even empty or mounted), /etc/docker/daemon.json, /etc/apt/sources.list.d/docker.sources, /etc/apt/keyrings/docker.asc, /etc/systemd/system/user@.service.d/delegate.conf or /etc/modules-load.d/docker-rootless.conf. A user that 0.2.0 or newer made with a new home still counts as a user after a destroy without purge, so Docker stays. Any other user counts only while it has the file .config/systemd/user/docker.service in its home. A destroy without purge removes that file, so such a user no longer counts: its data stays in its home, but the Docker packages can go. Refused for a user made by 0.1.0, by somebody else, or with a home that was there before. A home that does not exist counts as deleted, so mount its disk before a destroy. A destroy is also refused when the home is a link, has another owner or holds a mount. When Docker would go, it is refused too if the package docker.io or containerd of Ubuntu is installed, docker.service or containerd.service is enabled, /etc/docker/daemon.json or /var/lib/nerdctl exists, the root daemon has containers or volumes, a mount is below /var/lib/docker or /var/lib/containerd, a Docker package is on hold, or apt would remove or install another package. Helper packages such as uidmap, the group docker and the folder /etc/docker stay, and so do folders outside the home. A later user can get the user numbers that own them, so remove them or change their owner. Apply it before the destroy. Never set it for a server with data that you need. Default false.",
 			},
 			"uid": schema.Int64Attribute{
 				Computed: true, Description: "Number of the user.",
@@ -91,16 +102,27 @@ func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequ
 }
 
 func (r *dockerRootlessResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	var user types.String
 	if !req.Plan.Raw.IsNull() {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("running"), true)...)
+		resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("user"), &user)...)
+	}
+	if req.State.Raw.IsNull() {
+		return
+	}
+	var state dockerRootlessModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if state.PurgeOnDestroy.ValueBool() && !user.Equal(state.User) {
+		resp.Diagnostics.AddWarning("This deletes the user "+state.User.ValueString()+" and all its data",
+			"purge_on_destroy is true, so every image, container and volume of its Docker goes too. Nothing can bring them back.")
 	}
 }
 
 func (r *dockerRootlessResource) apply(ctx context.Context, m *dockerRootlessModel, diags *diag.Diagnostics) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, dockerRootlessTimeout)
 	defer cancel()
 	user := m.User.ValueString()
-	_, err := r.remote.run(ctx, "", dockerRootlessScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()))
+	_, err := r.remote.run(ctx, "", dockerRootlessScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
 	if err == nil {
 		err = r.read(ctx, m)
 	}
@@ -141,6 +163,7 @@ echo "$uid" "$(start /etc/subuid "$1")" "$(start /etc/subgid "$1")" "$running" "
 	m.Running = types.BoolValue(f[3] == "true")
 	// False means "leave it alone", so only a true can be out of date.
 	m.DisableRootful = types.BoolValue(m.DisableRootful.ValueBool() && f[4] == "false")
+	m.PurgeOnDestroy = types.BoolValue(m.PurgeOnDestroy.ValueBool())
 	m.MemoryMax, m.MemorySwapMax = types.StringValue(f[5]), types.StringValue(f[6])
 	return nil
 }
@@ -193,20 +216,11 @@ func (r *dockerRootlessResource) Delete(ctx context.Context, req resource.Delete
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	_, err := r.remote.run(ctx, "", `uid=$(id -u "$1" 2> /dev/null) || exit 0
-home=$(getent passwd "$1" | cut -d: -f6)
-cd /
-if [ -f "$home/.config/systemd/user/docker.service" ]; then
-  systemctl start "user@$uid.service"
-  runuser -u "$1" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
-    dockerd-rootless-setuptool.sh uninstall --force > /dev/null
-fi
-loginctl disable-linger "$1"
-rm -f "/etc/systemd/system/user-$uid.slice.d/kilatera.conf"
-rmdir "/etc/systemd/system/user-$uid.slice.d" 2> /dev/null || true
-systemctl daemon-reload`, m.User.ValueString())
+	ctx, cancel := context.WithTimeout(ctx, dockerRootlessTimeout)
+	defer cancel()
+	_, err := r.remote.run(ctx, "", dockerRootlessDestroyScript, m.User.ValueString(), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
 	if err != nil {
-		resp.Diagnostics.AddError("Could not stop rootless Docker of "+m.User.ValueString(), err.Error())
+		resp.Diagnostics.AddError("Could not remove rootless Docker of "+m.User.ValueString(), err.Error())
 	}
 }
 

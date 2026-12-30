@@ -1,6 +1,6 @@
 # terraform-provider-kilatera
 
-This Terraform provider manages what is on your own Linux servers: folders, files, passwords, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
+This Terraform provider manages what is on your own Linux servers: folders, files, passwords, certificates, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
 
 Status: early. A version 0.x can change in a way that breaks your configuration. Read the [changelog](CHANGELOG.md) before you raise the version.
 
@@ -11,6 +11,7 @@ Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resou
 - [`kilatera_directory`](docs/resources/directory.md): a folder with an owner and permissions.
 - [`kilatera_file`](docs/resources/file.md): a file with content from Terraform.
 - [`kilatera_password`](docs/resources/password.md): a random password, made on the server.
+- [`kilatera_certificate`](docs/resources/certificate.md): a private key and a self-signed certificate, made on the server.
 - [`kilatera_compose_stack`](docs/resources/compose_stack.md): a Docker Compose stack that is started and healthy.
 - [`kilatera_docker_rootless`](docs/resources/docker_rootless.md): rootless Docker on Ubuntu, for a user of its own without sudo.
 - [`kilatera_path`](docs/data-sources/path.md) (data source): what is at a path on the server.
@@ -18,10 +19,10 @@ Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resou
 
 How it behaves:
 
-- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay.
+- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_docker_rootless`, which is off by default.
 - **A plan reads the server.** It shows what somebody changed by hand.
 - **Docker runs as root or rootless.** `docker_host` of a stack and `rootless` of the Postgres module take the daemon of `kilatera_docker_rootless`.
-- **A path through a symbolic link is refused** for a folder, a file and a password.
+- **A path through a symbolic link is refused** for a folder, a file, a password and a certificate.
 - **Not here:** other users, SSH settings, firewalls, other packages, and the API of a cloud.
 
 ## Prerequisites
@@ -31,6 +32,7 @@ On the server:
 - `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`.
 - A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
 - For a stack: Docker with the Compose plugin.
+- For `kilatera_certificate` and the module `postgres`: the `openssl` program.
 - For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
 
 On your computer:
@@ -40,7 +42,7 @@ On your computer:
 
 ## Install
 
-Terraform 1.11 or newer installs the provider from the [Terraform Registry](https://registry.terraform.io/providers/nandahadymulya/kilatera/latest). Add it to `required_providers`, as in [Usage](#usage), and run:
+Terraform 1.11 or newer installs the provider from the [Terraform Registry](https://registry.terraform.io/providers/kilateracloud/kilatera/latest). Add it to `required_providers`, as in [Usage](#usage), and run:
 
 ```bash
 terraform init
@@ -61,7 +63,7 @@ Then put this in `~/.terraformrc`, with your own path:
 ```hcl
 provider_installation {
   dev_overrides {
-    "nandahadymulya/kilatera" = "/path/to/terraform-provider-kilatera/bin"
+    "kilateracloud/kilatera" = "/path/to/terraform-provider-kilatera/bin"
   }
   direct {}
 }
@@ -75,8 +77,8 @@ Terraform then uses that build and skips `terraform init` for this provider. To 
 terraform {
   required_providers {
     kilatera = {
-      source  = "nandahadymulya/kilatera"
-      version = "~> 0.1.0"
+      source  = "kilateracloud/kilatera"
+      version = "~> 0.2.0"
     }
   }
 }
@@ -100,7 +102,7 @@ resource "kilatera_password" "app" {
 
 Keep secrets out of the state:
 
-- `kilatera_password` keeps only the path, the settings and a version in the state, never the password.
+- `kilatera_password` keeps only the path, the settings and a version in the state, never the password. `kilatera_certificate` does the same for its private key.
 - The content of `kilatera_file` and `kilatera_compose_stack` **is** in the state. Do not put a secret there. Refer to a secret file.
 - Keep the state out of Git. `.gitignore` does that in this repository.
 
@@ -125,7 +127,7 @@ terraform-provider-kilatera/
 make test
 ```
 
-It runs every test, on servers in containers, and needs Docker. CI runs the rootless tests on Ubuntu 24.04 too. It also builds the packages of a release and installs one with `terraform init`. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
+It runs every test, on servers in containers, and needs Docker. After a merge and before a release, CI runs the rootless tests on Ubuntu 24.04 too. It also builds the packages of a release and installs one with `terraform init`. `make help` shows the other checks. [CONSTRAINTS.md](CONSTRAINTS.md#must) says which check runs where.
 
 ## Deployment
 
@@ -142,6 +144,6 @@ Before the first release:
 3. Sign in at registry.terraform.io with GitHub, and add the public key.
 4. Publish this repository as a provider.
 
-A tag also pins the module: `git::https://github.com/nandahadymulya/terraform-provider-kilatera.git//modules/postgres?ref=vX.Y.Z`.
+A tag also pins the module: `git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=vX.Y.Z`.
 
 License: [MIT](LICENSE)
