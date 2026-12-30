@@ -142,7 +142,7 @@ sql() {
 sql_refused() { local out; if out="$(sql "$@")"; then echo "it was accepted" >&2; return 1; fi; grep -qE "$5" <<< "${out}" || { echo "${out}" >&2; return 1; }; }
 # tls <options>: t when a connection of an application uses TLS. stdin is the certificate to trust.
 tls() {
-  on 'docker run --rm -i --network db-postgres-a_db -e PGPASSWORD="$(cat /mnt/postgres/secrets/databases/a_db)" -e CONN="host=db-postgres user=a_usdb dbname=a_db $1" "$0" sh -c "cat > /tmp/ca.crt; exec psql \"\$CONN\" -tAc \"select ssl from pg_stat_ssl where pid = pg_backend_pid()\""' "${image%@*}" "$1" 2>&1
+  on 'docker run --rm -i --network db-postgres-a-db -e PGPASSWORD="$(cat /mnt/postgres/secrets/databases/a_db)" -e CONN="host=db-postgres user=a_usdb dbname=a_db $1" "$0" sh -c "cat > /tmp/ca.crt; exec psql \"\$CONN\" -tAc \"select ssl from pg_stat_ssl where pid = pg_backend_pid()\""' "${image%@*}" "$1" 2>&1
 }
 served() { tls 'sslmode=verify-full sslrootcert=/tmp/ca.crt' < "$1"; }
 not_served() { local out; if out="$(served "$1")"; then echo "it was accepted" >&2; return 1; fi; grep -q 'certificate verify failed' <<< "${out}" || { echo "${out}" >&2; return 1; }; }

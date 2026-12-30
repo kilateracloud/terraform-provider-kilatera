@@ -27,7 +27,7 @@ resource "kilatera_certificate" "app" {
 ### Required
 
 - `names` (List of String) DNS names in the certificate. Other names make a new key and certificate.
-- `path` (String) Path of the folder. It is made when it does not exist, with mode 0700. Its parent must exist, and must belong to root or to the owner, because a pair that is already there is kept. A symbolic link is refused.
+- `path` (String) Path of the folder. It is made when it does not exist, with mode 0700. Its parent must exist. Only root or the owner may have write access to the parent and the folders above it: a pair that is already there is kept, and this is not checked. A symbolic link is refused.
 
 ### Optional
 

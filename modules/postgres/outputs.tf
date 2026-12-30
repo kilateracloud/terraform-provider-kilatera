@@ -11,4 +11,5 @@ output "databases" {
     network_name  = "${var.name}-${replace(name, "_", "-")}"
     password_file = kilatera_password.database[name].path
   } }
+  depends_on = [kilatera_compose_stack.this]
 }

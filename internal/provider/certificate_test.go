@@ -235,6 +235,26 @@ func TestAccCertificate(t *testing.T) {
 	})
 }
 
+func TestAccCertificateStoppedBySignal(t *testing.T) {
+	config := fmt.Sprintf("provider \"kilatera\" { command = [\"docker\", \"exec\", \"-i\", \"-e\", \"PATH=/srv/signal/bin:/usr/sbin:/usr/bin:/sbin:/bin\", %q] }\n", os.Getenv("KILATERA_TEST_CONTAINER")) +
+		"resource \"kilatera_certificate\" \"c\" {\n  path  = \"/srv/signal/tls\"\n  names = [\"db\"]\n}\n"
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		PreCheck: func() {
+			on(t, `mkdir -p /srv/signal/bin
+printf '#!/bin/sh\n[ "$1" != genrsa ] || { echo half; touch /srv/signal/stopped; kill -TERM "$PPID"; }\nexec /usr/bin/openssl "$@"\n' > /srv/signal/bin/openssl
+chmod 755 /srv/signal/bin/openssl`)
+			t.Cleanup(func() {
+				if got := on(t, "ls /srv/signal/stopped; ls -A /srv/signal/tls"); got != "/srv/signal/stopped" {
+					t.Errorf("a stopped apply left files: %q", got)
+				}
+				on(t, "rm -rf /srv/signal")
+			})
+		},
+		Steps: []resource.TestStep{{Config: config, ExpectError: regexp.MustCompile(`exit\s+status`)}},
+	})
+}
+
 func TestAccCertificateWithoutOpenssl(t *testing.T) {
 	without := fmt.Sprintf("provider \"kilatera\" { command = [\"docker\", \"exec\", \"-i\", \"-e\", \"PATH=/srv/bare/bin\", %q] }\n", os.Getenv("KILATERA_TEST_CONTAINER"))
 	config := func(path string) string {
