@@ -9,8 +9,7 @@ import (
 
 const ownAddress = "registry.terraform.io/kilateracloud/kilatera"
 
-// fromShortName takes the state of the same resource under its name until version 0.2.0, such as kilatera_file. Its settings are
-// the same.
+// fromShortName takes the state of the same resource under its name until version 0.2.0, such as kilatera_file.
 func fromShortName(ctx context.Context, r resource.Resource) []resource.StateMover {
 	var meta resource.MetadataResponse
 	r.Metadata(ctx, resource.MetadataRequest{}, &meta)
