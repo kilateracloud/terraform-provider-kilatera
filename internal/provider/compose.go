@@ -59,7 +59,7 @@ type composeModel struct {
 }
 
 func (r *composeResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = "kilatera_compose_stack"
+	resp.TypeName = "kilatera_linux_compose_stack"
 }
 
 func (r *composeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -70,7 +70,7 @@ func (r *composeResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"content":   schema.StringAttribute{Required: true, Description: "Compose file, with a name at the top. It is in the state, so refer to files for secrets. Put the version of a mounted file in a label, so a new version replaces the container."},
 			"docker_host": schema.StringAttribute{
 				Optional:      true,
-				Description:   "Socket of the daemon on the server, such as the docker_host of kilatera_docker_rootless. Another one replaces the stack, and volumes stay behind. For a socket in /run/user, docker runs as that user: the folder and those above it must belong to root, without a symbolic link in the path, and registry logins and an env_file are those the user can read. Default is the daemon that the docker command of the login uses.",
+				Description:   "Socket of the daemon on the server, such as the docker_host of kilatera_linux_docker_rootless. Another one replaces the stack, and volumes stay behind. For a socket in /run/user, docker runs as that user: the folder and those above it must belong to root, without a symbolic link in the path, and registry logins and an env_file are those the user can read. Default is the daemon that the docker command of the login uses.",
 				Validators:    []validator.String{matches(`^unix://(/[A-Za-z0-9_.-]+)+$`, "a socket, such as unix:///run/user/1000/docker.sock")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},

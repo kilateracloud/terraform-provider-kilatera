@@ -20,7 +20,7 @@ type directoryModel struct {
 }
 
 func (r *directoryResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = "kilatera_directory"
+	resp.TypeName = "kilatera_linux_directory"
 }
 
 func (r *directoryResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {

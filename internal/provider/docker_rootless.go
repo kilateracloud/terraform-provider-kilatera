@@ -46,7 +46,7 @@ type dockerRootlessModel struct {
 }
 
 func (r *dockerRootlessResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = "kilatera_docker_rootless"
+	resp.TypeName = "kilatera_linux_docker_rootless"
 }
 
 func limitAttribute(description string) schema.StringAttribute {

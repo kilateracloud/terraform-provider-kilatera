@@ -51,22 +51,22 @@ func sshSudo(config string) string {
 
 func files(rotation, content string) string {
 	return fmt.Sprintf(`
-resource "kilatera_directory" "d" {
+resource "kilatera_linux_directory" "d" {
   path  = "/srv/test/deep"
   owner = "70:70"
   mode  = "0750"
 }
-resource "kilatera_file" "f" {
-  path    = "${kilatera_directory.d.path}/f.txt"
+resource "kilatera_linux_file" "f" {
+  path    = "${kilatera_linux_directory.d.path}/f.txt"
   content = %q
   mode    = "0640"
 }
-resource "kilatera_password" "p" {
-  path     = "${kilatera_directory.d.path}/p"
+resource "kilatera_linux_password" "p" {
+  path     = "${kilatera_linux_directory.d.path}/p"
   rotation = %q
 }
-data "kilatera_path" "none" { path = "/srv/none" }
-output "none" { value = data.kilatera_path.none.exists }
+data "kilatera_linux_path" "none" { path = "/srv/none" }
+output "none" { value = data.kilatera_linux_path.none.exists }
 `, content, rotation)
 }
 
@@ -100,7 +100,7 @@ func TestAccFiles(t *testing.T) {
 					}
 					return nil
 				})},
-			{ResourceName: "kilatera_file.f", ImportState: true, ImportStateId: "/srv/test/deep/f.txt", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
+			{ResourceName: "kilatera_linux_file.f", ImportState: true, ImportStateId: "/srv/test/deep/f.txt", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
 			{
 				PreConfig: func() {
 					on(t, "echo changed > /srv/test/deep/f.txt; chmod 777 /srv/test/deep; touch /srv/test/deep/data")
@@ -113,7 +113,7 @@ func TestAccFiles(t *testing.T) {
 					return nil
 				},
 			},
-			{Config: sshSudo(`resource "kilatera_directory" "bad" { path = "/srv/../etc" }`), ExpectError: regexp.MustCompile("absolute path")},
+			{Config: sshSudo(`resource "kilatera_linux_directory" "bad" { path = "/srv/../etc" }`), ExpectError: regexp.MustCompile("absolute path")},
 			{Config: sshSudo(files("2", "it's $1\n")), Check: func(s *terraform.State) error {
 				old := password
 				if err := secret(s); err != nil {
@@ -130,9 +130,9 @@ func TestAccFiles(t *testing.T) {
 
 func stack(command string) string {
 	return fmt.Sprintf(`
-resource "kilatera_directory" "s" { path = "/srv/stack" }
-resource "kilatera_compose_stack" "s" {
-  directory    = kilatera_directory.s.path
+resource "kilatera_linux_directory" "s" { path = "/srv/stack" }
+resource "kilatera_linux_compose_stack" "s" {
+  directory    = kilatera_linux_directory.s.path
   wait_seconds = 20
   content      = <<-Y
     name: stack
@@ -148,19 +148,19 @@ resource "kilatera_compose_stack" "s" {
 }
 
 func TestAccLinks(t *testing.T) {
-	const folder = "resource \"kilatera_directory\" \"d\" {\n  path  = \"/srv/theirs\"\n  owner = \"1000:1000\"\n}\n"
+	const folder = "resource \"kilatera_linux_directory\" \"d\" {\n  path  = \"/srv/theirs\"\n  owner = \"1000:1000\"\n}\n"
 	const victims = `cat /root/victim/f; stat -c '%u %a' /root/victim /root/victim/f`
 	for _, c := range []struct {
 		name, config, attack string
 		refused              bool
 	}{
-		{"folder", `resource "kilatera_directory" "x" {
-  path  = "${kilatera_directory.d.path}/x"
+		{"folder", `resource "kilatera_linux_directory" "x" {
+  path  = "${kilatera_linux_directory.d.path}/x"
   owner = "1000:1000"
 }`, "rmdir /srv/theirs/x; ln -s /root/victim /srv/theirs/x", true},
-		{"password", `resource "kilatera_password" "x" { path = "${kilatera_directory.d.path}/x" }`, "ln -sf /root/victim/f /srv/theirs/x", true},
-		{"file", `resource "kilatera_file" "x" {
-  path    = "${kilatera_directory.d.path}/x"
+		{"password", `resource "kilatera_linux_password" "x" { path = "${kilatera_linux_directory.d.path}/x" }`, "ln -sf /root/victim/f /srv/theirs/x", true},
+		{"file", `resource "kilatera_linux_file" "x" {
+  path    = "${kilatera_linux_directory.d.path}/x"
   content = "text"
 }`, "ln -sf /root/victim/f /srv/theirs/x", false},
 	} {
@@ -195,17 +195,17 @@ func TestAccLinks(t *testing.T) {
 }
 
 func TestAccLinkedParent(t *testing.T) {
-	const folders = `resource "kilatera_directory" "d" {
+	const folders = `resource "kilatera_linux_directory" "d" {
   path  = "/srv/theirs"
   owner = "1000:1000"
 }
-resource "kilatera_directory" "sub" { path = "${kilatera_directory.d.path}/sub" }
+resource "kilatera_linux_directory" "sub" { path = "${kilatera_linux_directory.d.path}/sub" }
 `
 	for name, config := range map[string]string{
-		"folder":   `resource "kilatera_directory" "x" { path = "${kilatera_directory.sub.path}/folder" }`,
-		"password": `resource "kilatera_password" "x" { path = "${kilatera_directory.sub.path}/file" }`,
-		"file": `resource "kilatera_file" "x" {
-  path    = "${kilatera_directory.sub.path}/file"
+		"folder":   `resource "kilatera_linux_directory" "x" { path = "${kilatera_linux_directory.sub.path}/folder" }`,
+		"password": `resource "kilatera_linux_password" "x" { path = "${kilatera_linux_directory.sub.path}/file" }`,
+		"file": `resource "kilatera_linux_file" "x" {
+  path    = "${kilatera_linux_directory.sub.path}/file"
   content = "text"
 }`,
 	} {

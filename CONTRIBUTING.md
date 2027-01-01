@@ -51,7 +51,7 @@ After two failed attempts at the same problem, it stops and explains what it tri
 8. The owner squash merges it. Then remove your own branch and worktree, and nobody else's.
 
 - One change per pull request.
-- Start the title with a verb and say what changes, such as `Add the kilatera_docker_rootless resource`.
+- Start the title with a verb and say what changes, such as `Add the kilatera_linux_docker_rootless resource`.
 - Docs, comments, formatting and a refactor that keeps the behavior need no new test.
 - `make docs` writes `docs/` from the descriptions in the code and from `examples/`. Never edit `docs/` by hand.
 - `make test` starts servers in containers and removes them. The rootless parts download packages from the internet.
@@ -73,7 +73,7 @@ Branch names, in lowercase with hyphens ([Conventional Branch](https://conventio
 1. Write the first test in `internal/provider/<name>_test.go`. It fails, because Terraform does not know the resource.
 2. Add `internal/provider/<name>.go`, and list it in `provider.go`. Start from a resource that exists, such as `directory.go`.
 3. Continue test by test: make it, refuse wrong input, repair a change made by hand, destroy it.
-4. Add `examples/resources/kilatera_<name>/resource.tf`. Add `import.sh` if the resource supports import.
+4. Add `examples/resources/kilatera_linux_<name>/resource.tf`. Add `import.sh` if the resource supports import.
 5. Run `make docs`, and add a line to [CHANGELOG.md](CHANGELOG.md).
 
 ## Fixing Production

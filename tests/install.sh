@@ -9,7 +9,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 packages="${work}/registry.terraform.io/kilateracloud/kilatera"
 mkdir -p "${packages}"
-cp dist/terraform-provider-kilatera_*.zip "${packages}/"
+cp dist/terraform-provider-kilatera_linux_*.zip "${packages}/"
 
 cat > "${work}/terraformrc" <<EOF
 provider_installation {
@@ -32,5 +32,5 @@ EOF
 export TF_CLI_CONFIG_FILE="${work}/terraformrc"
 terraform -chdir="${work}" init
 schema="$(terraform -chdir="${work}" providers schema -json)"
-grep -q '"kilatera_docker_rootless"' <<< "${schema}"
+grep -q '"kilatera_linux_docker_rootless"' <<< "${schema}"
 echo "Terraform installed and started version ${version}"

@@ -68,9 +68,9 @@ func newCertificateServer(t *testing.T, command ...string) certificateServer {
 	if err != nil || errorText(resp.Diagnostics) != "" {
 		t.Fatalf("%v %s", err, errorText(resp.Diagnostics))
 	}
-	schema := resp.ResourceSchemas["kilatera_certificate"]
+	schema := resp.ResourceSchemas["kilatera_linux_certificate"]
 	if schema == nil {
-		t.Fatal("the provider has no resource kilatera_certificate")
+		t.Fatal("the provider has no resource kilatera_linux_certificate")
 	}
 	config := object(t, resp.Provider.ValueType(), map[string]any{"command": stringList(command...)})
 	configured, err := server.ConfigureProvider(context.Background(), &tfprotov6.ConfigureProviderRequest{Config: config})
@@ -121,7 +121,7 @@ func TestCertificateNames(t *testing.T) {
 		{[]string{strings.Repeat("a", 64)}, false},
 		{[]string{strings.Repeat(strings.Repeat("a", 60)+".", 5) + "a"}, false},
 	} {
-		resp, err := s.server.ValidateResourceConfig(context.Background(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kilatera_certificate", Config: s.config(c.names...)})
+		resp, err := s.server.ValidateResourceConfig(context.Background(), &tfprotov6.ValidateResourceConfigRequest{TypeName: "kilatera_linux_certificate", Config: s.config(c.names...)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestCertificateNeedsOpenssl(t *testing.T) {
 	none := object(t, s.schema.ValueType(), nil)
 	config := s.config("db")
 	plan, err := s.server.PlanResourceChange(context.Background(), &tfprotov6.PlanResourceChangeRequest{
-		TypeName: "kilatera_certificate", PriorState: none, ProposedNewState: config, Config: config,
+		TypeName: "kilatera_linux_certificate", PriorState: none, ProposedNewState: config, Config: config,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestCertificateNeedsOpenssl(t *testing.T) {
 	}
 	planned := object(t, s.schema.ValueType(), map[string]any{"path": "/srv/tls", "owner": "0:0", "names": stringList("db"), "version": tftypes.UnknownValue})
 	applied, err := s.server.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
-		TypeName: "kilatera_certificate", PriorState: none, PlannedState: planned, Config: config,
+		TypeName: "kilatera_linux_certificate", PriorState: none, PlannedState: planned, Config: config,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestCertificateReadKeepsOtherContent(t *testing.T) {
 	}
 	s := newCertificateServer(t, "sh", "-c", `cat "$0"`, answer)
 	state := object(t, s.schema.ValueType(), map[string]any{"path": "/srv/tls", "owner": "70:70", "names": stringList("db"), "version": "old"})
-	resp, err := s.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "kilatera_certificate", CurrentState: state})
+	resp, err := s.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "kilatera_linux_certificate", CurrentState: state})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestCertificateReadKeepsOtherContent(t *testing.T) {
 }
 
 func certificate(names, more string) string {
-	return fmt.Sprintf("resource \"kilatera_certificate\" \"c\" {\n  path  = \"/srv/cert/tls\"\n  owner = \"70:70\"\n  names = %s\n  %s\n}\n", names, more)
+	return fmt.Sprintf("resource \"kilatera_linux_certificate\" \"c\" {\n  path  = \"/srv/cert/tls\"\n  owner = \"70:70\"\n  names = %s\n  %s\n}\n", names, more)
 }
 
 func TestAccCertificate(t *testing.T) {
@@ -195,7 +195,7 @@ func TestAccCertificate(t *testing.T) {
 	read := func(renewed bool) resource.TestCheckFunc {
 		return resource.ComposeTestCheckFunc(expectOn(t, pair, "pair"), expectOn(t, modes, good), func(s *terraform.State) error {
 			now := on(t, "openssl x509 -noout -fingerprint -sha256 -in /srv/cert/tls/server.crt")
-			nowVersion := s.RootModule().Resources["kilatera_certificate.c"].Primary.Attributes["version"]
+			nowVersion := s.RootModule().Resources["kilatera_linux_certificate.c"].Primary.Attributes["version"]
 			if fingerprint != "" && ((now != fingerprint) != renewed || (nowVersion != version) != renewed) {
 				return fmt.Errorf("renewed should be %t: certificate %s -> %s, version %s -> %s", renewed, fingerprint, now, version, nowVersion)
 			}
@@ -223,11 +223,11 @@ func TestAccCertificate(t *testing.T) {
 				expectOn(t, "openssl x509 -noout -ext subjectAltName -in /srv/cert/tls/server.crt | tail -1", "DNS:db, DNS:db.example.com"),
 				expectOn(t, "openssl x509 -noout -text -in /srv/cert/tls/server.crt | grep -o 'CA:.*'", "CA:FALSE"),
 				expectOn(t, "openssl verify -CAfile /srv/cert/tls/server.crt /srv/cert/tls/server.crt", "/srv/cert/tls/server.crt: OK"))},
-			{ResourceName: "kilatera_certificate.c", ImportState: true, ImportStateId: "/srv/cert/tls", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
+			{ResourceName: "kilatera_linux_certificate.c", ImportState: true, ImportStateId: "/srv/cert/tls", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
 			{PreConfig: func() { on(t, "chown 0:0 /srv/cert/tls/server.key") }, Config: first, Check: read(false)},
 			{PreConfig: func() { on(t, "chmod 644 /srv/cert/tls/server.key") }, Config: first, Check: read(false)},
 			{Config: rotated, Check: read(true)},
-			{Config: renamed, Check: resource.ComposeTestCheckFunc(read(true), resource.TestCheckResourceAttr("kilatera_certificate.c", "names.0", "other"))},
+			{Config: renamed, Check: resource.ComposeTestCheckFunc(read(true), resource.TestCheckResourceAttr("kilatera_linux_certificate.c", "names.0", "other"))},
 			{PreConfig: func() { on(t, "openssl genrsa 2048 2> /dev/null > /srv/cert/tls/server.key") }, Config: renamed, Check: read(true)},
 			{PreConfig: func() { on(t, "rm /srv/cert/tls/server.key") }, Config: renamed, Check: read(true)},
 			{PreConfig: func() { on(t, "touch /srv/cert/tls/data") }, Config: renamed, Check: read(false)},
@@ -237,7 +237,7 @@ func TestAccCertificate(t *testing.T) {
 
 func TestAccCertificateStoppedBySignal(t *testing.T) {
 	config := fmt.Sprintf("provider \"kilatera\" { command = [\"docker\", \"exec\", \"-i\", \"-e\", \"PATH=/srv/signal/bin:/usr/sbin:/usr/bin:/sbin:/bin\", %q] }\n", os.Getenv("KILATERA_TEST_CONTAINER")) +
-		"resource \"kilatera_certificate\" \"c\" {\n  path  = \"/srv/signal/tls\"\n  names = [\"db\"]\n}\n"
+		"resource \"kilatera_linux_certificate\" \"c\" {\n  path  = \"/srv/signal/tls\"\n  names = [\"db\"]\n}\n"
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
 		PreCheck: func() {
@@ -258,7 +258,7 @@ chmod 755 /srv/signal/bin/openssl`)
 func TestAccCertificateWithoutOpenssl(t *testing.T) {
 	without := fmt.Sprintf("provider \"kilatera\" { command = [\"docker\", \"exec\", \"-i\", \"-e\", \"PATH=/srv/bare/bin\", %q] }\n", os.Getenv("KILATERA_TEST_CONTAINER"))
 	config := func(path string) string {
-		return without + fmt.Sprintf("resource \"kilatera_certificate\" \"c\" {\n  path  = %q\n  names = [\"db\"]\n}\n", path)
+		return without + fmt.Sprintf("resource \"kilatera_linux_certificate\" \"c\" {\n  path  = %q\n  names = [\"db\"]\n}\n", path)
 	}
 	untouched := `ls -A /srv/bare/new; ls -A /srv/bare/old; stat -c '%u %a' /srv/bare/old`
 	resource.Test(t, resource.TestCase{

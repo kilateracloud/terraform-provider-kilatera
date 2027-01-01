@@ -2,7 +2,7 @@
 
 ## 0.3.0
 
-- Resource `kilatera_container`: a container without Docker Compose, so no file on the server has its settings. It writes the config files of the container, tests them before they reach it, and loads them without a restart. With `start_first`, a new container starts next to the old one, and takes over when it is healthy. When something fails, the old container and files come back. A container that Compose or a person made can be imported
+- Resource `kilatera_linux_container`: a container without Docker Compose, so no file on the server has its settings. It writes the config files of the container, tests them before they reach it, and loads them without a restart. With `start_first`, a new container starts next to the old one, and takes over when it is healthy. When something fails, the old container and files come back. A container that Compose or a person made can be imported
 
 The module `postgres` is not in this repository any more. It has a repository of its own, for modules.
 

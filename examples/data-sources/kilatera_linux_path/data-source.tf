@@ -1,4 +1,4 @@
-data "kilatera_path" "keys" {
+data "kilatera_linux_path" "keys" {
   path = "/srv/app/keys.conf"
 
   lifecycle {

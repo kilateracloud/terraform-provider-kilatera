@@ -21,12 +21,12 @@ type fileModel struct {
 }
 
 func (r *fileResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = "kilatera_file"
+	resp.TypeName = "kilatera_linux_file"
 }
 
 func (r *fileResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "A text file. Its content is in the state, so never put a secret in it; use kilatera_password.",
+		Description: "A text file. Its content is in the state, so never put a secret in it; use kilatera_linux_password.",
 		Attributes: map[string]schema.Attribute{
 			"path":    pathAttribute("Path of the file. Its folder must exist. Writing through a symbolic link is refused."),
 			"content": schema.StringAttribute{Required: true, Description: "Text of the file."},

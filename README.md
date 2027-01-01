@@ -8,20 +8,20 @@ Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resou
 
 ## Overview
 
-- [`kilatera_directory`](docs/resources/directory.md): a folder with an owner and permissions.
-- [`kilatera_file`](docs/resources/file.md): a file with content from Terraform.
-- [`kilatera_password`](docs/resources/password.md): a random password, made on the server.
-- [`kilatera_certificate`](docs/resources/certificate.md): a private key and a self-signed certificate, made on the server.
-- [`kilatera_container`](docs/resources/container.md): a container without Compose, with its config files. It can change without an outage.
-- [`kilatera_compose_stack`](docs/resources/compose_stack.md): a Docker Compose stack that is started and healthy.
-- [`kilatera_docker_rootless`](docs/resources/docker_rootless.md): rootless Docker on Ubuntu, for a user of its own without sudo.
-- [`kilatera_path`](docs/data-sources/path.md) (data source): what is at a path on the server.
+- [`kilatera_linux_directory`](docs/resources/linux_directory.md): a folder with an owner and permissions.
+- [`kilatera_linux_file`](docs/resources/linux_file.md): a file with content from Terraform.
+- [`kilatera_linux_password`](docs/resources/linux_password.md): a random password, made on the server.
+- [`kilatera_linux_certificate`](docs/resources/linux_certificate.md): a private key and a self-signed certificate, made on the server.
+- [`kilatera_linux_container`](docs/resources/linux_container.md): a container without Compose, with its config files. It can change without an outage.
+- [`kilatera_linux_compose_stack`](docs/resources/linux_compose_stack.md): a Docker Compose stack that is started and healthy.
+- [`kilatera_linux_docker_rootless`](docs/resources/linux_docker_rootless.md): rootless Docker on Ubuntu, for a user of its own without sudo.
+- [`kilatera_linux_path`](docs/data-sources/linux_path.md) (data source): what is at a path on the server.
 
 How it behaves:
 
-- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_docker_rootless`, which is off by default.
+- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_linux_docker_rootless`, which is off by default.
 - **A plan reads the server.** It shows what somebody changed by hand.
-- **Docker runs as root or rootless.** `docker_host` of a stack takes the daemon of `kilatera_docker_rootless`.
+- **Docker runs as root or rootless.** `docker_host` of a stack takes the daemon of `kilatera_linux_docker_rootless`.
 - **A path through a symbolic link is refused** for a folder, a file, a password, a certificate and the config of a container.
 - **Not here:** other users, SSH settings, firewalls, other packages, and the API of a cloud.
 
@@ -32,9 +32,9 @@ On the server:
 - `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`.
 - A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
 - For a stack: Docker with the Compose plugin.
-- For `kilatera_container`: Docker, and the `flock` and `base64` programs. Ubuntu, Debian and Alpine have both programs. With `start_first`, also `nsenter` and `iptables`, so that no connection breaks.
-- For `kilatera_certificate`: the `openssl` program.
-- For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
+- For `kilatera_linux_container`: Docker, and the `flock` and `base64` programs. Ubuntu, Debian and Alpine have both programs. With `start_first`, also `nsenter` and `iptables`, so that no connection breaks.
+- For `kilatera_linux_certificate`: the `openssl` program.
+- For `kilatera_linux_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
 
 On your computer:
 
@@ -90,12 +90,12 @@ provider "kilatera" {
   sudo = true
 }
 
-resource "kilatera_directory" "app" {
+resource "kilatera_linux_directory" "app" {
   path = "/srv/app"
 }
 
-resource "kilatera_password" "app" {
-  path = "${kilatera_directory.app.path}/password"
+resource "kilatera_linux_password" "app" {
+  path = "${kilatera_linux_directory.app.path}/password"
 }
 ```
 
@@ -103,8 +103,8 @@ resource "kilatera_password" "app" {
 
 Keep secrets out of the state:
 
-- `kilatera_password` keeps only the path, the settings and a version in the state, never the password. `kilatera_certificate` does the same for its private key.
-- The content of `kilatera_file` and `kilatera_compose_stack`, and the `config` of `kilatera_container`, **is** in the state. Do not put a secret there. Refer to a secret file.
+- `kilatera_linux_password` keeps only the path, the settings and a version in the state, never the password. `kilatera_linux_certificate` does the same for its private key.
+- The content of `kilatera_linux_file` and `kilatera_linux_compose_stack`, and the `config` of `kilatera_linux_container`, **is** in the state. Do not put a secret there. Refer to a secret file.
 - Keep the state out of Git. `.gitignore` does that in this repository.
 
 ## Project Structure
