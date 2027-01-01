@@ -343,13 +343,23 @@ func TestAccContainerStopFirst(t *testing.T) {
 	)
 }
 
-// startRequests sends requests to the name and the alias without a pause, until the returned function stops it and gives the failures.
+// startRequests sends requests to the name and the alias from several clients without a pause, until the returned function
+// stops them and gives the failures.
 func startRequests(t *testing.T) func() {
 	t.Helper()
-	on(t, `docker exec -d client sh -c 'rm -f /tmp/stop; : > /tmp/failed; n=0; while [ ! -e /tmp/stop ]; do for host in web www; do curl -sS -f -m 10 -o /dev/null "http://$host/" 2>> /tmp/failed || echo "$host" >> /tmp/failed; n=$((n + 1)); done; done; echo $n > /tmp/sent'`)
+	const clients = 8
+	on(t, fmt.Sprintf(`docker exec -d client sh -c 'rm -f /tmp/stop /tmp/sent; : > /tmp/failed
+for client in $(seq %d); do (
+  n=0
+  while [ ! -e /tmp/stop ]; do
+    for host in web www; do curl -sS -f -m 10 -o /dev/null "http://$host/" 2>> /tmp/failed || echo "$host" >> /tmp/failed; n=$((n + 1)); done
+  done
+  echo $n >> /tmp/sent
+) & done'`, clients))
 	return func() {
 		t.Helper()
-		if got := on(t, `docker exec client sh -c 'touch /tmp/stop; while [ ! -e /tmp/sent ]; do sleep 0.1; done; [ "$(cat /tmp/sent)" -gt 200 ] || echo "only $(cat /tmp/sent) requests"; cat /tmp/failed; rm /tmp/sent'`); got != "" {
+		if got := on(t, fmt.Sprintf(`docker exec client sh -c 'touch /tmp/stop; while [ "$(cat /tmp/sent 2> /dev/null | wc -l)" -lt %d ]; do sleep 0.1; done
+sent=$(awk "{ n += \$1 } END { print n }" /tmp/sent); [ "$sent" -gt 200 ] || echo "only $sent requests"; cat /tmp/failed'`, clients)); got != "" {
 			t.Errorf("requests failed: %s", got)
 		}
 	}
@@ -546,6 +556,27 @@ docker compose -f /tmp/compose.yml up -d --quiet-pull 2> /dev/null`)
 			ImportStateVerifyIgnore: []string{"config", "mounts", "check", "reload", "start_first", "wait_seconds"},
 		},
 	)
+}
+
+// A container on the network of the server, or of another container, must not turn connections away there.
+func TestAccContainerImportSharedNetwork(t *testing.T) {
+	for _, network := range []string{"host", "container:client"} {
+		t.Run(network, func(t *testing.T) {
+			containerServer(t)
+			const firewalls = `iptables -S INPUT; nsenter -t "$(docker inspect -f '{{.State.Pid}}' client)" -n iptables -S INPUT`
+			before := on(t, "docker run -d --name web --network "+network+" "+os.Getenv("KILATERA_TEST_IMAGE")+" > /dev/null; "+firewalls)
+			config := sshRoot(web("one", containerReload+"  start_first = true\n"))
+			containerSteps(t,
+				resource.TestStep{Config: config, ResourceName: "kilatera_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+				resource.TestStep{Config: config, Check: resource.ComposeTestCheckFunc(served(t, "one"), func(*terraform.State) error {
+					if got := on(t, firewalls); got != before {
+						return fmt.Errorf("the firewall changed: %s", got)
+					}
+					return nil
+				})},
+			)
+		})
+	}
 }
 
 func TestAccContainerDestroy(t *testing.T) {

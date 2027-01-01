@@ -33,7 +33,7 @@ On the server:
 - `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`.
 - A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
 - For a stack: Docker with the Compose plugin.
-- For `kilatera_container`: Docker, and the `flock` and `base64` programs. Ubuntu, Debian and Alpine have both programs.
+- For `kilatera_container`: Docker, and the `flock` and `base64` programs. Ubuntu, Debian and Alpine have both programs. With `start_first`, also `nsenter` and `iptables`, so that no connection breaks.
 - For `kilatera_certificate` and the module `postgres`: the `openssl` program.
 - For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
 

@@ -324,6 +324,20 @@ require_same() {
   [ "$found" = "$1" ] || { echo "The container $name changed while this apply was at work. Plan again."; return 1; }
 }
 
+# turn_away <container>: refuses new connections in the network of the container alone. Without this, a connection that
+# the program has not accepted yet breaks when it stops. The open ones go on, and a refused client tries the next address.
+turn_away() {
+  pid=$(d container inspect --format '{{.State.Pid}}' "$1")
+  [ "$pid" -gt 0 ] || return 0
+  # The network of the server or of another container is not ours: a rule there would cut off the server itself.
+  case $(d container inspect --format '{{.HostConfig.NetworkMode}}' "$1") in host | container:*) return 0 ;; esac
+  [ "$(readlink "/proc/$pid/ns/net")" != "$(readlink /proc/self/ns/net)" ] || return 0
+  for firewall in iptables ip6tables; do
+    nsenter -t "$pid" -n "$firewall" -I INPUT ! -i lo -p tcp --syn -j REJECT --reject-with tcp-reset || echo "$firewall cannot turn new connections away."
+  done
+  sleep 1
+}
+
 list_staged() { printf '%s\n' "$dir/$1" >> "$state/unclaimed"; }
 
 # replace <name> <id of the old one> <first|after|beside> <seconds> <health command> <networks to join> <networks to join again> <values of docker create>
@@ -364,6 +378,7 @@ replace() {
   quiet rename "$name" "$old"
   quiet rename "$new" "$name"
   settle_files
+  turn_away "$old"
   quiet stop "$old"
   quiet rm "$old"
 }
