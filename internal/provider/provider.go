@@ -58,13 +58,19 @@ func (p *kilateraProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 	if m.Host.IsUnknown() || m.Command.IsUnknown() {
-		resp.Diagnostics.AddError("The server is not known yet", "host and command must be known at plan time.")
+		missing := noServer{"The server is not known yet", "A kilatera_linux_ resource needs host or command of the provider at plan time."}
+		resp.ResourceData, resp.DataSourceData = missing, missing
 		return
 	}
 	var command []string
 	resp.Diagnostics.Append(m.Command.ElementsAs(ctx, &command, true)...)
-	if (m.Host.ValueString() == "") == (len(command) == 0) {
-		resp.Diagnostics.AddError("Set host or command", "The provider needs exactly one of the two.")
+	if m.Host.ValueString() != "" && len(command) != 0 {
+		resp.Diagnostics.AddError("Set host or command", "The provider takes only one of the two.")
+		return
+	}
+	if m.Host.ValueString() == "" && len(command) == 0 {
+		missing := noServer{"Set host or command", "A kilatera_linux_ resource needs one of the two in the provider."}
+		resp.ResourceData, resp.DataSourceData = missing, missing
 		return
 	}
 	r := newRemote(m.Host.ValueString(), command, m.Sudo.ValueBool())
@@ -87,11 +93,18 @@ func (p *kilateraProvider) DataSources(context.Context) []func() datasource.Data
 	return []func() datasource.DataSource{func() datasource.DataSource { return &pathDataSource{} }}
 }
 
+// noServer is the error of each resource that works on a server.
+type noServer struct{ summary, detail string }
+
 // client holds the connection; every resource embeds it.
 type client struct{ remote *remote }
 
 func (c *client) connect(data any, diags *diag.Diagnostics) {
 	if data == nil {
+		return
+	}
+	if missing, ok := data.(noServer); ok {
+		diags.AddError(missing.summary, missing.detail)
 		return
 	}
 	r, ok := data.(*remote)

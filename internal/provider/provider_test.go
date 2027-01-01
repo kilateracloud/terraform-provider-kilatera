@@ -269,3 +269,14 @@ func TestAccRootlessNeedsUbuntu(t *testing.T) {
 		Steps:                    []resource.TestStep{{Config: sshSudo(rootless("apps", "")), ExpectError: regexp.MustCompile("Only Ubuntu is supported")}},
 	})
 }
+
+func TestServerIsOnlyNeededByItsResources(t *testing.T) {
+	s := newCertificateServer(t)
+	resp, err := s.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "kilatera_linux_certificate", CurrentState: s.config("web")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := errorText(resp.Diagnostics); !strings.Contains(got, "host") || !strings.Contains(got, "kilatera_linux_") {
+		t.Fatalf("got %q, want an error that names host", got)
+	}
+}
