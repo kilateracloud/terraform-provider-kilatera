@@ -79,7 +79,7 @@ acceptance() {
 }
 if [[ "${part}" = rootless* ]]; then
   echo "== ${part}"
-  test='TestAccDockerRootless(Refuses)?'
+  test='TestAccDockerRootless(Refuses|Move)?'
   [ "${part}" != rootless-stack ] || test=TestAccDockerRootlessStack
   [ "${part}" != rootless-stack-hang ] || test=TestAccDockerRootlessStackHang
   [ "${part}" != rootless-purge ] || test='TestAccDockerRootlessPurge(KeepsDocker)?'

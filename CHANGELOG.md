@@ -3,8 +3,25 @@
 ## 0.3.0
 
 - Resource `kilatera_linux_container`: a container without Docker Compose, so no file on the server has its settings. It writes the config files of the container, tests them before they reach it, and loads them without a restart. With `start_first`, a new container starts next to the old one, and takes over when it is healthy. When something fails, the old container and files come back. A container that Compose or a person made can be imported
+- Each resource and data source for a server starts with `kilatera_linux_` in place of `kilatera_`, such as `kilatera_linux_file`. The provider, its settings, the behavior and what is on a server stay the same
+- The module `postgres` is not in this repository any more. It has a repository of its own, for modules
 
-The module `postgres` is not in this repository any more. It has a repository of its own, for modules.
+To move a configuration from 0.2.0:
+
+1. With version 0.2.0, apply until the plan is empty
+2. Change `version` in `required_providers` to `~> 0.3.0`
+3. Change `kilatera_` to `kilatera_linux_` in each resource, data source and reference
+4. Write a `moved` block for each resource, from the old name to the new one. A data source needs none:
+
+   ```hcl
+   moved {
+     from = kilatera_directory.app
+     to   = kilatera_linux_directory.app
+   }
+   ```
+
+5. Run `terraform init -upgrade` and `terraform plan`. The plan shows only moves: 0 to add, 0 to change, 0 to destroy. If it shows more, do not apply
+6. Apply. Keep the `moved` blocks until each state has moved
 
 ## 0.2.0
 
