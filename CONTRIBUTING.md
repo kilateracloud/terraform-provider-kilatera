@@ -53,7 +53,7 @@ After two failed attempts at the same problem, it stops and explains what it tri
 - One change per pull request.
 - Start the title with a verb and say what changes, such as `Add the kilatera_linux_docker_rootless resource`.
 - Docs, comments, formatting and a refactor that keeps the behavior need no new test.
-- `make docs` writes `docs/` from the descriptions in the code and from `examples/`. Never edit `docs/` by hand.
+- `make docs` writes `docs/` from the descriptions in the code, `examples/` and `templates/`. A template puts each `kilatera_linux_*` page in its group. Never edit `docs/` by hand.
 - `make test` starts servers in containers and removes them. The rootless parts download packages from the internet.
 - `make scan` and the pre-commit hook refuse a file that can hide a problem from them, such as `.gitleaksignore`, `.shellcheckrc` or `.gitattributes`.
 - `make semgrep` needs Docker. CI runs it on each pull request.

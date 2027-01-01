@@ -8,6 +8,8 @@ Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resou
 
 ## Overview
 
+Each name starts with `kilatera_linux_`, because it works on a Linux machine over SSH. Until version 0.2.0 the names were shorter, such as `kilatera_file`. The [changelog](CHANGELOG.md#030) says how to move.
+
 - [`kilatera_linux_directory`](docs/resources/linux_directory.md): a folder with an owner and permissions.
 - [`kilatera_linux_file`](docs/resources/linux_file.md): a file with content from Terraform.
 - [`kilatera_linux_password`](docs/resources/linux_password.md): a random password, made on the server.
@@ -117,6 +119,7 @@ terraform-provider-kilatera/
 ├── examples/             # examples that go into docs/
 ├── internal/provider/    # the provider: a file per resource, and its tests
 │   └── scripts/          # longer scripts that run on the server
+├── templates/            # pages of docs/, with the group of each resource
 ├── tests/                # starts a server in a container and tests on it, and installs the packages
 └── main.go
 ```
