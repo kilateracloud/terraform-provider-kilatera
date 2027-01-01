@@ -127,6 +127,8 @@ What an apply does:
 
 Destroying it removes the container and the files of ` + "`config`" + `, and a folder of ` + "`config`" + ` only when it is empty. Volumes, images and the sources of ` + "`mounts`" + ` stay.
 
+**Volumes without a name:** when a container has one, such as from ` + "`VOLUME`" + ` in its image, a plan that replaces the container warns. The new container does not use the data in it.
+
 **An import** does not read ` + "`command`" + `, because a command can have a secret in it: the plan shows only that the container has another one. The names of its environment values show, and not the values. The command of its health check does go in the state. So do not import a container with a password or token in its health check. If the state ever had a secret, such as one that was imported before, replace the secret: older copies of the state still have it.
 
 The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ubuntu, Debian and Alpine have.`,
@@ -276,6 +278,43 @@ func (r *containerResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	}
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("running"), true)...)
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("unmanaged"), []string{})...)
+	if req.State.Raw.IsNull() || r.remote == nil {
+		return
+	}
+	var plan, state containerModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if !resp.Diagnostics.HasError() && plan.replaces(ctx, state) {
+		r.warnOfVolumes(ctx, state.Name.ValueString(), &resp.Diagnostics)
+	}
+}
+
+// replaces is also true when a value is not known yet.
+func (m containerModel) replaces(ctx context.Context, state containerModel) bool {
+	var unknown diag.Diagnostics
+	same := reflect.DeepEqual(m.settings(ctx, &unknown), state.settings(ctx, &unknown)) && !unknown.HasError()
+	return !same || !m.Name.Equal(state.Name) || !state.Running.ValueBool() || len(state.Unmanaged.Elements()) > 0 ||
+		!m.Config.Equal(state.Config) && len(m.Reload.Elements()) == 0
+}
+
+func (r *containerResource) warnOfVolumes(ctx context.Context, name string, diags *diag.Diagnostics) {
+	live, err := r.live(ctx, name, nil)
+	if errors.Is(err, errMissing) {
+		return
+	}
+	if err != nil {
+		diags.AddError("Could not read the container "+name, err.Error())
+		return
+	}
+	volumes := live.container.anonymousVolumes()
+	if len(volumes) == 0 {
+		return
+	}
+	var list []string
+	for _, folder := range slices.Sorted(maps.Keys(volumes)) {
+		list = append(list, fmt.Sprintf("%s (volume %s)", folder, volumes[folder]))
+	}
+	diags.AddWarning("The container "+name+" has data in a volume without a name", "A new container does not use it: "+strings.Join(list, ", ")+". The volume stays on the server until somebody removes it, such as with docker volume prune. To keep the data in use, copy it to a folder, and add that folder to mounts.")
 }
 
 // configFolder is one entry of config.

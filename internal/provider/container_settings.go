@@ -95,7 +95,7 @@ func mountArgument(target string, m containerMount) []string {
 
 // createArguments are the values of docker create. This is the place where a setting reaches docker; settingsOf reads it back.
 func (s containerSettings) createArguments(name string, withAliases bool) []string {
-	args := append(s.safeguards(), "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3", "--restart", s.restart)
+	args := append(s.safeguards(), "--cgroupns", "private", "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3", "--restart", s.restart)
 	for _, target := range slices.Sorted(maps.Keys(s.mounts)) {
 		args = append(args, mountArgument(target, s.mounts[target])...)
 	}
@@ -165,8 +165,9 @@ type inspectedContainer struct {
 	}
 	Config     inspectedConfig
 	HostConfig struct {
-		NetworkMode, PidMode, IpcMode, UTSMode string
-		RestartPolicy                          struct {
+		NetworkMode, PidMode, IpcMode, UTSMode           string
+		UsernsMode, CgroupnsMode, CpusetCpus, CpusetMems string
+		RestartPolicy                                    struct {
 			Name              string
 			MaximumRetryCount int
 		}
@@ -174,16 +175,16 @@ type inspectedContainer struct {
 			Type   string
 			Config map[string]string
 		}
-		ReadonlyRootfs, Privileged, PublishAllPorts bool
-		AutoRemove                                  bool
-		Init                                        *bool
-		CapAdd, CapDrop, SecurityOpt                []string
-		GroupAdd, DNS, ExtraHosts                   []string
-		Memory, NanoCpus                            int64
-		PidsLimit                                   *int64
-		PortBindings                                map[string]any
-		Tmpfs, Sysctls                              map[string]string
-		Devices, DeviceRequests                     []any
+		ReadonlyRootfs, Privileged, PublishAllPorts  bool
+		AutoRemove                                   bool
+		Init                                         *bool
+		CapAdd, CapDrop, SecurityOpt                 []string
+		GroupAdd, DNS, ExtraHosts, DeviceCgroupRules []string
+		Memory, NanoCpus                             int64
+		PidsLimit                                    *int64
+		PortBindings                                 map[string]any
+		Tmpfs, Sysctls                               map[string]string
+		Devices, DeviceRequests                      []any
 	}
 	Mounts []struct {
 		Type, Name, Source, Destination string
@@ -200,6 +201,7 @@ type inspectedConfig struct {
 	Image, User, WorkingDir, Hostname, StopSignal string
 	Env, Cmd, Entrypoint                          []string
 	Labels                                        map[string]string
+	Volumes                                       map[string]struct{}
 	Healthcheck                                   *inspectedHealthcheck
 }
 
@@ -238,6 +240,17 @@ func upTo(n, unit int64) int64 { return (n + unit - 1) / unit }
 const defaultNetwork = "bridge"
 
 var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// anonymousVolumes are the names of these volumes by their path in the container.
+func (c inspectedContainer) anonymousVolumes() map[string]string {
+	found := map[string]string{}
+	for _, m := range c.Mounts {
+		if m.Type == "volume" && anonymousVolume.MatchString(m.Name) {
+			found[m.Destination] = m.Name
+		}
+	}
+	return found
+}
 
 // settingsOf reads the settings of a container. What the image gives counts as not set, unless want has the same value.
 func settingsOf(c inspectedContainer, image *inspectedConfig, name string, want containerSettings) containerSettings {
@@ -330,12 +343,16 @@ func unmanagedOf(c inspectedContainer, image *inspectedConfig) []string {
 	for _, mode := range []string{h.PidMode, h.IpcMode, h.UTSMode} {
 		add(mode == "host" || strings.HasPrefix(mode, "container:"), "namespace of the host or another container")
 	}
+	add(h.UsernsMode == "host", "user namespace of the host")
+	add(h.CgroupnsMode == "host", "cgroup namespace of the host")
+	add(h.CpusetCpus != "" || h.CpusetMems != "", "a set of processors or memory")
 	add(h.Init != nil && *h.Init, "init")
 	add(len(h.GroupAdd) > 0, "extra groups")
 	add(len(h.DNS) > 0, "DNS servers")
 	add(len(h.ExtraHosts) > 0, "extra hosts")
 	add(len(h.Sysctls) > 0, "sysctls")
 	add(len(h.Devices)+len(h.DeviceRequests) > 0, "devices")
+	add(len(h.DeviceCgroupRules) > 0, "device cgroup rules")
 	for folder := range h.Tmpfs {
 		add(true, "tmpfs "+folder)
 	}
@@ -346,6 +363,13 @@ func unmanagedOf(c inspectedContainer, image *inspectedConfig) []string {
 	add(c.Config.Labels["com.docker.compose.project"] != "", "a Compose project")
 	add(h.NetworkMode != "host" && c.Config.Hostname != "" && c.Config.Hostname != c.shortID(), "hostname")
 	if image != nil {
+		ofImage := map[string]bool{}
+		for folder := range image.Volumes {
+			ofImage[path.Clean(folder)] = true
+		}
+		for folder := range c.anonymousVolumes() {
+			add(!ofImage[folder], "anonymous volume "+folder)
+		}
 		add(c.Config.User != image.User, "user")
 		add(!slices.Equal(c.Config.Entrypoint, image.Entrypoint), "entrypoint")
 		add(path.Clean("/"+c.Config.WorkingDir) != path.Clean("/"+image.WorkingDir), "working folder")

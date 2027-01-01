@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -196,6 +197,11 @@ func TestAccContainerMadeAgain(t *testing.T) {
 		"environment":            byUs + "--network front -e TOKEN=hidden-value " + image,
 		"port":                   byUs + "--network front -p 127.0.0.1:8080:80 " + image,
 		"privileged":             byUs + "--network front --privileged " + image,
+		"user namespace":         byUs + "--network front --userns host " + image,
+		"cgroup namespace":       byUs + "--network front --cgroupns host " + image,
+		"device cgroup rules":    byUs + "--network front --device-cgroup-rule 'c 1:3 r' " + image,
+		"processor set":          byUs + "--network front --cpuset-cpus 0 " + image,
+		"anonymous volume":       byUs + "--network front -v /data " + image,
 		"without our safeguards": "--restart unless-stopped --network front " + image,
 	} {
 		steps = append(steps, resource.TestStep{
@@ -210,7 +216,7 @@ func TestAccContainerMadeAgain(t *testing.T) {
 				return nil
 			},
 		}, resource.TestStep{Config: config, Check: func(*terraform.State) error {
-			if got := on(t, "docker inspect -f '{{.HostConfig.Privileged}} {{.HostConfig.PortBindings}} {{.HostConfig.SecurityOpt}} {{len .Mounts}}' web"); got != "false map[] [no-new-privileges] 0" {
+			if got := on(t, "docker inspect -f '{{.HostConfig.Privileged}} {{.HostConfig.PortBindings}} {{.HostConfig.SecurityOpt}} {{len .Mounts}} {{.HostConfig.UsernsMode}} {{.HostConfig.CgroupnsMode}} {{.HostConfig.DeviceCgroupRules}} {{.HostConfig.CpusetCpus}}' web"); got != "false map[] [no-new-privileges] 0  private []" {
 				return fmt.Errorf("after the change of %s: %s", name, got)
 			}
 			return nil
@@ -732,4 +738,51 @@ func TestAccContainerRemovedWhenItStops(t *testing.T) {
 			Config: config, Check: served(t, "one"),
 		},
 	)
+}
+
+// A volume that the image asks for is no setting, but a replacement leaves its data behind.
+func TestAccContainerVolumeOfImage(t *testing.T) {
+	containerServer(t)
+	const config = "resource \"kilatera_linux_container\" \"web\" {\n  name = \"web\"\n  image = \"web:volume\"\n  command = [\"sleep\", \"100000\"]\n}\n"
+	on(t, "docker commit --change 'VOLUME /data/' --change 'ENTRYPOINT [\"env\"]' client web:volume > /dev/null")
+	containerSteps(t, resource.TestStep{Config: sshRoot(config), Check: func(*terraform.State) error {
+		ctx := context.Background()
+		server, err := factories["kilatera"]()
+		if err != nil {
+			return err
+		}
+		schemas, err := server.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{})
+		if err != nil {
+			return err
+		}
+		command := stringList("docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER"))
+		if _, err := server.ConfigureProvider(ctx, &tfprotov6.ConfigureProviderRequest{Config: object(t, schemas.Provider.ValueType(), map[string]any{"command": command})}); err != nil {
+			return err
+		}
+		typ := schemas.ResourceSchemas["kilatera_linux_container"].ValueType()
+		plan := func(prior *tfprotov6.DynamicValue, memory any) (*tfprotov6.DynamicValue, string) {
+			wanted := object(t, typ, map[string]any{"name": "web", "image": "web:volume", "command": stringList("sleep", "100000"), "memory_mb": memory})
+			resp, err := server.PlanResourceChange(ctx, &tfprotov6.PlanResourceChangeRequest{TypeName: "kilatera_linux_container", PriorState: prior, Config: wanted, ProposedNewState: wanted})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var said strings.Builder
+			for _, d := range resp.Diagnostics {
+				said.WriteString(d.Severity.String() + " " + d.Detail)
+			}
+			return resp.PlannedState, said.String()
+		}
+		state, said := plan(object(t, typ, nil), nil)
+		if said != "" {
+			return fmt.Errorf("a new container: %s", said)
+		}
+		if _, said = plan(state, nil); said != "" {
+			return fmt.Errorf("without a change: %s", said)
+		}
+		volume := on(t, "docker inspect -f '{{(index .Mounts 0).Name}}' web")
+		if _, said = plan(state, 64); !strings.HasPrefix(said, "WARNING") || !strings.Contains(said, "/data (volume "+volume+")") {
+			return fmt.Errorf("with another limit: %q", said)
+		}
+		return nil
+	}})
 }
