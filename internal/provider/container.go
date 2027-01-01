@@ -121,7 +121,7 @@ What an apply does:
 - **Another setting changed:** the apply replaces the container. If the new one is not healthy in time, the old one and its files come back.
 - **The apply stopped in the middle:** the next plan shows ` + "`running`" + ` as false, and the next apply repairs it.
 
-**Files that Terraform does not know:** the folder of ` + "`config`" + ` belongs to this resource. A file that somebody else puts directly in it shows in the plan, and the apply removes it. Its text does not go in the state. Folders in it stay. When a folder is new in ` + "`config`" + ` and has unknown files, the apply refuses.
+**Files that Terraform does not know:** the folder of ` + "`config`" + ` belongs to this resource. A file that somebody else puts directly in it shows in the plan, and the apply removes it. Its text does not go in the state. Folders in it stay. When a folder is new in ` + "`config`" + `, also after an import, the apply refuses unknown files, and files with other text than in ` + "`files`" + `.
 
 Destroying it removes the container and the files of ` + "`config`" + `, and a folder of ` + "`config`" + ` only when it is empty. Volumes, images and the sources of ` + "`mounts`" + ` stay.
 

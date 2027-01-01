@@ -220,11 +220,18 @@ back_on_failure() {
 
 find_unknown() {
   if [ -e "$state/staged/$i/$1" ]; then return; fi
-  if [ "$1" = .kilatera-new ] || [ -e "$state/shown/$i/$1" ] || grep -qxF -- "$dir/$1" "$state/unclaimed" 2> /dev/null; then
+  if [ "$1" = .kilatera-new ] || shown "$1"; then
     : > "$state/removed/$i/$1"
   else
     unknown="$unknown $1"
   fi
+}
+shown() {
+  [ -e "$state/shown/$i/$1" ] || grep -qxF -- "$dir/$1" "$state/unclaimed" 2> /dev/null
+}
+find_other_text() {
+  if [ ! -e "$dir/$1" ] && [ ! -h "$dir/$1" ] || shown "$1"; then return; fi
+  if [ -h "$dir/$1" ] || ! cmp -s "$dir/$1" "$state/staged/$i/$1"; then other="$other $dir/$1"; fi
 }
 refuse_folder() {
   if [ -d "$dir/$1" ] && [ ! -h "$dir/$1" ]; then refuse "$dir/$1 is a folder. Nothing changed."; fi
@@ -256,8 +263,10 @@ prepare() {
     esac
   done
   while read -r i dir; do
-    unknown=
+    unknown='' other=''
     each_file refuse_folder "$state/staged/$i"
+    each_file find_other_text "$state/staged/$i"
+    [ -z "$other" ] || refuse "These files have other text than in files, and no plan showed them:$other. Nothing changed. Copy what you need into files. Then give the file on the server the same text, or move it out of the folder, and apply again."
     each_file find_unknown "$dir"
     [ -z "$unknown" ] || refuse "$dir has files that no plan showed:$unknown. Nothing changed. Add them to files, or remove them. A file that is in files once can go in the next apply."
   done < "$state/folders"

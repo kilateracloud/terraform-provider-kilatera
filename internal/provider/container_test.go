@@ -638,3 +638,24 @@ func TestContainerRefusesWrongSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestAccContainerImportEditedFile(t *testing.T) {
+	containerServer(t)
+	on(t, `mkdir -p /srv/web/conf.d; echo "# by hand" > /srv/web/conf.d/site.conf
+docker run -d --name web --network front -v /srv/web/conf.d:/etc/nginx/conf.d:ro `+os.Getenv("KILATERA_TEST_IMAGE")+` > /dev/null`)
+	id := containerID(t, "web")
+	config := sshRoot(web("one", containerReload))
+	containerSteps(t,
+		resource.TestStep{Config: config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+		resource.TestStep{Config: config, ExpectError: regexp.MustCompile(`no\s+plan\s+showed\s+them:\s+/srv/web/conf.d/site.conf`)},
+		resource.TestStep{
+			PreConfig: func() {
+				if got := on(t, "cat /srv/web/conf.d/site.conf; ls /var/lib/kilatera/containers"); got != "# by hand" || containerID(t, "web") != id {
+					t.Errorf("the refusal changed something: %q", got)
+				}
+				on(t, "printf '%s' '"+site("one")+"' > /srv/web/conf.d/site.conf")
+			},
+			Config: config, Check: served(t, "one"),
+		},
+	)
+}

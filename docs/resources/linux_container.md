@@ -7,7 +7,7 @@ description: |-
   Each container gets no-new-privileges, and logs of at most 3 files of 10 MB. This resource has no setting for a published port, a privileged container or environment values. Put a secret in a file with kilatera_linux_password and mount it. The text of config is in the state, so never put a secret there.
   What an apply does:
   Before a change, check runs in a temporary container with the new image, mounts and files. That container has no network. If the check fails, nothing changes.Only files of config changed: the apply writes them, runs check and then reload in the running container. Without reload, it replaces the container.Another setting changed: the apply replaces the container. If the new one is not healthy in time, the old one and its files come back.The apply stopped in the middle: the next plan shows running as false, and the next apply repairs it.
-  Files that Terraform does not know: the folder of config belongs to this resource. A file that somebody else puts directly in it shows in the plan, and the apply removes it. Its text does not go in the state. Folders in it stay. When a folder is new in config and has unknown files, the apply refuses.
+  Files that Terraform does not know: the folder of config belongs to this resource. A file that somebody else puts directly in it shows in the plan, and the apply removes it. Its text does not go in the state. Folders in it stay. When a folder is new in config, also after an import, the apply refuses unknown files, and files with other text than in files.
   Destroying it removes the container and the files of config, and a folder of config only when it is empty. Volumes, images and the sources of mounts stay.
   The server needs the flock and base64 programs, which Ubuntu, Debian and Alpine have.
 ---
@@ -25,7 +25,7 @@ What an apply does:
 - **Another setting changed:** the apply replaces the container. If the new one is not healthy in time, the old one and its files come back.
 - **The apply stopped in the middle:** the next plan shows `running` as false, and the next apply repairs it.
 
-**Files that Terraform does not know:** the folder of `config` belongs to this resource. A file that somebody else puts directly in it shows in the plan, and the apply removes it. Its text does not go in the state. Folders in it stay. When a folder is new in `config` and has unknown files, the apply refuses.
+**Files that Terraform does not know:** the folder of `config` belongs to this resource. A file that somebody else puts directly in it shows in the plan, and the apply removes it. Its text does not go in the state. Folders in it stay. When a folder is new in `config`, also after an import, the apply refuses unknown files, and files with other text than in `files`.
 
 Destroying it removes the container and the files of `config`, and a folder of `config` only when it is empty. Volumes, images and the sources of `mounts` stay.
 
