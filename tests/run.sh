@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: [UBUNTU=24.04|26.04] run.sh provider|postgres|rootless|rootless-purge|rootless-stack|rootless-stack-hang|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
+# Usage: [UBUNTU=24.04|26.04] run.sh provider|container|postgres|rootless|rootless-purge|rootless-stack|rootless-stack-hang|rootless-postgres. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
 # shellcheck disable=SC2016
 set -euo pipefail
 part="${1:-}"
 ubuntu="${UBUNTU:-26.04}"
 case "${part}" in
-  provider | postgres | rootless | rootless-purge | rootless-stack | rootless-stack-hang | rootless-postgres) ;;
+  provider | container | postgres | rootless | rootless-purge | rootless-stack | rootless-stack-hang | rootless-postgres) ;;
   *) sed -n 2p "$0" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
@@ -25,6 +25,7 @@ check() {
 image="$(grep -oE 'postgres:17[^"]+@sha256:[a-f0-9]+' modules/postgres/variables.tf)"
 old='postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0'
 rclone="$(grep -oE 'rclone/rclone:[^"]+@sha256:[a-f0-9]+' modules/postgres/variables.tf)"
+nginx='nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3'
 
 ssh-keygen -q -t ed25519 -N '' -f "${dir}/key"
 if [[ "${part}" = rootless* ]]; then
@@ -97,19 +98,29 @@ fi
 
 # Kept on this computer, so only the first run downloads them.
 load_images() {
-  for i in "${old}" "${image}" "${rclone}"; do
+  for i in "$@"; do
     docker image inspect "${i}" > /dev/null 2>&1 || docker pull -q "${i}" > /dev/null
     docker save "${i}" | on 'loaded="$(docker load -q)"; docker tag "${loaded##* }" "$0"' "${i%@*}"
   done
 }
 if [ "${part}" != rootless-postgres ]; then
   for _ in $(seq 30); do on 'docker info > /dev/null 2>&1' && break; sleep 1; done
-  load_images
 fi
+case "${part}" in
+  container) load_images "${nginx}" ;;
+  provider | postgres) load_images "${old}" "${image}" "${rclone}" ;;
+esac
 
 if [ "${part}" = provider ]; then
   echo "== provider"
-  acceptance -skip TestAccDockerRootless
+  acceptance -skip 'TestAcc(DockerRootless|Container)'
+  exit
+fi
+
+if [ "${part}" = container ]; then
+  echo "== container"
+  image="${nginx}"
+  acceptance -run "${TESTS:-Container}"
   exit
 fi
 
@@ -156,7 +167,7 @@ if [ "${part}" = rootless-postgres ]; then
   ok -target=kilatera_docker_rootless.apps
   docker_host="$(on 'echo "unix:///run/user/$(id -u apps)/docker.sock"')"
   owner="$(on 'echo "$(($(sed -n "s/^apps:\([0-9]*\):.*/\1/p" /etc/subuid) + 69)):$(($(sed -n "s/^apps:\([0-9]*\):.*/\1/p" /etc/subgid) + 69))"')"
-  load_images
+  load_images "${old}" "${image}" "${rclone}"
 fi
 
 refuses "another major version" "17.x-alpine tag" -var "image=${image/17./18.}"

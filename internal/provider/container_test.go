@@ -1,0 +1,609 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+)
+
+const containerReload = `  check  = ["nginx", "-t"]
+  reload = ["nginx", "-s", "reload"]
+`
+
+// web is a container of nginx that answers with the text, on the networks front and back.
+func web(text, extra string) string {
+	return webWith(map[string]string{"site.conf": site(text)}, extra)
+}
+
+func site(text string) string {
+	return fmt.Sprintf("server { listen 80; location / { return 200 %q; } }\n", text)
+}
+
+func webWith(files map[string]string, extra string) string {
+	encoded, _ := json.Marshal(files)
+	return fmt.Sprintf(`
+resource "kilatera_container" "web" {
+  name     = "web"
+  image    = %q
+  networks = {
+    front = { aliases = ["www"] }
+    back  = {}
+  }
+  config = {
+    "/etc/nginx/conf.d" = { directory = "/srv/web/conf.d", files = %s }
+  }
+  healthcheck = {
+    command          = ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+    interval_seconds = 2
+  }
+  wait_seconds = 15
+%s}
+`, os.Getenv("KILATERA_TEST_IMAGE"), strings.ReplaceAll(string(encoded), "$", "$$"), extra)
+}
+
+// containerServer makes the networks and a client, and removes everything afterwards.
+func containerServer(t *testing.T) {
+	t.Helper()
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("needs the server of tests/run.sh")
+	}
+	on(t, `docker network create front > /dev/null; docker network create back > /dev/null
+docker run -d --name client --network front --entrypoint sleep `+os.Getenv("KILATERA_TEST_IMAGE")+` 100000 > /dev/null`)
+	t.Cleanup(func() {
+		on(t, `docker ps -aq | xargs -r docker rm -f -v > /dev/null; docker network rm front back > /dev/null
+rm -rf /srv/web /srv/source /var/lib/kilatera; docker volume prune -af > /dev/null`)
+	})
+}
+
+func containerID(t *testing.T, name string) string {
+	t.Helper()
+	return on(t, "docker inspect -f '{{.Id}}' "+name)
+}
+
+func served(t *testing.T, want string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		if got := on(t, "docker exec client curl -sS -m 5 http://www/ 2>&1; docker ps -a --format '{{.Names}}' | sort | tr '\n' ' '; ls -A /var/lib/kilatera/containers"); got != want+"client web" {
+			return fmt.Errorf("served and left: %q", got)
+		}
+		return nil
+	}
+}
+
+func containerSteps(t *testing.T, steps ...resource.TestStep) {
+	t.Helper()
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
+}
+
+func sameContainer(t *testing.T, id *string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		if got := containerID(t, "web"); got != *id {
+			return fmt.Errorf("the container was replaced")
+		}
+		return nil
+	}
+}
+
+func anotherContainer(t *testing.T, id *string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		got := containerID(t, "web")
+		if got == *id {
+			return fmt.Errorf("the container was not replaced")
+		}
+		*id = got
+		return nil
+	}
+}
+
+const allSettings = `
+resource "kilatera_container" "all" {
+  name     = "all"
+  image    = %q
+  command  = ["nginx", "-g", "daemon off; master_process on;"]
+  networks = {
+    front = { aliases = ["one", "two"] }
+    back  = { aliases = ["three"] }
+  }
+  mounts = {
+    "/source"  = { source = "/srv/source" }
+    "/written" = { source = "/srv/source", read_only = false }
+  }
+  config = {
+    "/etc/nginx/conf.d" = { directory = "/srv/web/conf.d", files = { "a.conf" = "# it's $1 \"x\"\n\n", "empty.conf" = "" } }
+    "/etc/more"         = { directory = "/srv/web/more", files = {} }
+  }
+  healthcheck = {
+    command          = ["sh", "-c", "echo \"it's\" $HOSTNAME; test -d /etc/more"]
+    interval_seconds = 2
+    timeout_seconds  = 3
+    retries          = 4
+    start_seconds    = 5
+  }
+  restart     = "on-failure:3"
+  cap_drop    = ["NET_RAW", "MKNOD"]
+  memory_mb   = 64
+  cpus        = 0.5
+  pids_limit  = 50
+}
+`
+
+func TestAccContainerSettings(t *testing.T) {
+	containerServer(t)
+	on(t, "mkdir -p /srv/source")
+	config := sshSudo(fmt.Sprintf(allSettings, os.Getenv("KILATERA_TEST_IMAGE")))
+	check := func(*terraform.State) error {
+		got := on(t, `docker inspect -f '{{.HostConfig.SecurityOpt}} {{json .HostConfig.LogConfig.Config}} {{.HostConfig.RestartPolicy.Name}}:{{.HostConfig.RestartPolicy.MaximumRetryCount}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{len .Mounts}} {{json .Config.Cmd}}' all; cat /srv/web/conf.d/a.conf; stat -c '%u:%g %a' /srv/web/conf.d /srv/web/conf.d/a.conf; docker exec client nslookup two | grep -c Name`)
+		want := `[no-new-privileges] {"max-file":"3","max-size":"10m"} on-failure:3 67108864 500000000 50 4 ["nginx","-g","daemon off; master_process on;"]
+# it's $1 "x"
+
+0:0 755
+0:0 644
+1`
+		if got != want {
+			return fmt.Errorf("got %s", got)
+		}
+		return nil
+	}
+	steps := []resource.TestStep{{Config: config, Check: check}}
+	// Each change by hand keeps what the others need, so the plan sees only this one.
+	for _, change := range []string{
+		"docker stop all",
+		"docker rm -f all",
+		"docker update --memory 32m --memory-swap 64m all",
+		"docker update --restart always all",
+		"docker network disconnect back all",
+		"docker network disconnect front all; docker network connect --alias one front all",
+		"echo changed > /srv/web/conf.d/a.conf",
+		"rm /srv/web/conf.d/a.conf",
+		"echo changed > /srv/web/more/b.conf",
+		"rm -r /srv/web/conf.d",
+	} {
+		steps = append(steps,
+			resource.TestStep{PreConfig: func() { on(t, "("+change+") > /dev/null") }, RefreshState: true, ExpectNonEmptyPlan: true},
+			resource.TestStep{Config: config, Check: check})
+	}
+	containerSteps(t, steps...)
+}
+
+// A person made the container again with other settings.
+func TestAccContainerMadeAgain(t *testing.T) {
+	containerServer(t)
+	const ours = "--restart unless-stopped --security-opt no-new-privileges --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 "
+	image := os.Getenv("KILATERA_TEST_IMAGE")
+	config := sshRoot(fmt.Sprintf("resource \"kilatera_container\" \"web\" {\n  name = \"web\"\n  image = %q\n  networks = { front = {} }\n}\n", image))
+	steps := []resource.TestStep{{Config: config}}
+	for name, command := range map[string]string{
+		"nothing changed":        ours + "--network front " + image,
+		"image":                  ours + "--network front web:other",
+		"command":                ours + "--network front " + image + " nginx -g 'daemon off;error_log stderr;'",
+		"network":                ours + "--network back " + image,
+		"mount":                  ours + "--network front -v /srv:/srv:ro " + image,
+		"volume":                 ours + "--network front -v precious:/srv " + image,
+		"read_only":              ours + "--network front --read-only --tmpfs /run --tmpfs /var/cache/nginx " + image,
+		"cap_drop":               ours + "--network front --cap-drop MKNOD " + image,
+		"cpus":                   ours + "--network front --cpus 1 " + image,
+		"pids_limit":             ours + "--network front --pids-limit 99 " + image,
+		"healthcheck":            ours + "--network front --health-cmd true " + image,
+		"environment":            ours + "--network front -e TOKEN=hidden-value " + image,
+		"port":                   ours + "--network front -p 127.0.0.1:8080:80 " + image,
+		"privileged":             ours + "--network front --privileged " + image,
+		"without our safeguards": "--restart unless-stopped --network front " + image,
+	} {
+		steps = append(steps, resource.TestStep{
+			PreConfig: func() {
+				on(t, "docker tag "+image+" web:other; docker rm -f web > /dev/null; docker run -d --name web "+command+" > /dev/null")
+			},
+			RefreshState: true, ExpectNonEmptyPlan: name != "nothing changed",
+			Check: func(s *terraform.State) error {
+				if strings.Contains(s.String(), "hidden-value") {
+					return fmt.Errorf("a value of the environment is in the state")
+				}
+				return nil
+			},
+		}, resource.TestStep{Config: config, Check: func(*terraform.State) error {
+			if got := on(t, "docker inspect -f '{{.HostConfig.Privileged}} {{.HostConfig.PortBindings}} {{.HostConfig.SecurityOpt}} {{len .Mounts}}' web"); got != "false map[] [no-new-privileges] 0" {
+				return fmt.Errorf("after the change of %s: %s", name, got)
+			}
+			return nil
+		}})
+	}
+	containerSteps(t, steps...)
+}
+
+func TestAccContainerCheck(t *testing.T) {
+	containerServer(t)
+	var id string
+	broken := map[string]string{"site.conf": "servr {}"}
+	nothing := func() {
+		if got := on(t, "docker ps -a --format '{{.Names}}'; ls /srv /var/lib/kilatera/containers"); got != "client\n/srv:\n\n/var/lib/kilatera/containers:" {
+			t.Errorf("a refused config left something: %q", got)
+		}
+	}
+	containerSteps(t,
+		resource.TestStep{Config: sshRoot(webWith(broken, containerReload)), ExpectError: regexp.MustCompile(`(?s)unknown\s+directive\s+"servr"`)},
+		resource.TestStep{PreConfig: nothing, Config: sshRoot(web("one", containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "one"), anotherContainer(t, &id))},
+		resource.TestStep{Config: sshRoot(webWith(broken, containerReload)), ExpectError: regexp.MustCompile(`Nothing\s+changed`)},
+		resource.TestStep{Config: sshRoot(webWith(broken, containerReload+"  memory_mb = 64\n  start_first = true\n")), ExpectError: regexp.MustCompile(`Nothing\s+changed`)},
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), PlanOnly: true},
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id))},
+	)
+}
+
+func TestAccContainerReload(t *testing.T) {
+	containerServer(t)
+	var id string
+	two := map[string]string{"site.conf": site("two"), "more.conf": "# more\n"}
+	files := func(want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if got := on(t, "ls -A /srv/web/conf.d | tr '\n' ' '; cat /srv/web/conf.d/site.conf"); got != strings.TrimSpace(want) {
+				return fmt.Errorf("files: %q", got)
+			}
+			return nil
+		}
+	}
+	failing := "  check  = [\"nginx\", \"-t\"]\n  reload = [\"sh\", \"-c\", \"echo broken-on-purpose; exit 3\"]\n"
+	late := "  check  = [\"sh\", \"-c\", \"test ! -e /var/run/nginx.pid\"]\n  reload = [\"true\"]\n"
+	containerSteps(t,
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), Check: anotherContainer(t, &id)},
+		resource.TestStep{Config: sshRoot(webWith(two, containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "two"), sameContainer(t, &id), files("more.conf site.conf "+site("two")))},
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id), files("site.conf "+site("one")))},
+		resource.TestStep{Config: sshRoot(webWith(two, failing)), ExpectError: regexp.MustCompile("broken-on-purpose")},
+		resource.TestStep{PreConfig: func() {
+			if err := files("site.conf " + site("one"))(nil); err != nil {
+				t.Error("after a failed reload:", err)
+			}
+		}, Config: sshRoot(webWith(two, late)), ExpectError: regexp.MustCompile(`What\s+was\s+there\s+before\s+is\s+back`)},
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id), files("site.conf "+site("one")))},
+		resource.TestStep{Config: sshRoot(webWith(two, "")), Check: resource.ComposeTestCheckFunc(served(t, "two"), anotherContainer(t, &id))},
+	)
+}
+
+func TestAccContainerUnknownFile(t *testing.T) {
+	containerServer(t)
+	on(t, "mkdir -p /srv/web/conf.d; echo theirs > /srv/web/conf.d/theirs.conf; echo victim > /srv/source")
+	config := sshRoot(web("one", containerReload))
+	containerSteps(t,
+		resource.TestStep{Config: config, ExpectError: regexp.MustCompile(`no\s+plan\s+showed:\s+theirs.conf`)},
+		resource.TestStep{
+			PreConfig: func() {
+				if got := on(t, "docker ps -a --format '{{.Names}}'; ls /srv/web/conf.d"); got != "client\ntheirs.conf" {
+					t.Errorf("the refusal changed something: %q", got)
+				}
+				on(t, "rm /srv/web/conf.d/theirs.conf")
+			},
+			Config: config,
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				on(t, `cd /srv/web/conf.d; echo unknown-text > extra.conf; echo x > .hidden; echo y > "with space"; ln -s /srv/source link.conf; mkdir folder; echo z > folder/z; rm site.conf; ln -s /srv/source site.conf`)
+			},
+			RefreshState: true, ExpectNonEmptyPlan: true,
+			Check: func(s *terraform.State) error {
+				state := fmt.Sprint(s.RootModule().Resources["kilatera_container.web"].Primary.Attributes)
+				for _, name := range []string{"extra.conf", ".hidden", "with space", "link.conf"} {
+					if !strings.Contains(state, name) {
+						return fmt.Errorf("%s is not in the plan", name)
+					}
+				}
+				if strings.Contains(state, "unknown-text") || strings.Contains(state, "victim") {
+					return fmt.Errorf("the text of an unknown file is in the state")
+				}
+				return nil
+			},
+		},
+		resource.TestStep{Config: config, Check: resource.ComposeTestCheckFunc(served(t, "one"), func(*terraform.State) error {
+			if got := on(t, "ls -A /srv/web/conf.d; cat /srv/source /srv/web/conf.d/folder/z"); got != "folder\nsite.conf\nvictim\nz" {
+				return fmt.Errorf("left: %q", got)
+			}
+			return nil
+		})},
+	)
+}
+
+func TestAccContainerLinkedFolder(t *testing.T) {
+	containerServer(t)
+	on(t, "mkdir -p /srv/source; echo victim > /srv/source/site.conf; mkdir /srv/web; ln -s /srv/source /srv/web/conf.d")
+	victim := func() {
+		if got := on(t, "ls /srv/source; cat /srv/source/site.conf"); got != "site.conf\nvictim" {
+			t.Errorf("something behind the link changed: %q", got)
+		}
+	}
+	config := sshRoot(web("one", containerReload))
+	containerSteps(t,
+		resource.TestStep{Config: config, ExpectError: regexp.MustCompile(`symbolic\s+link`)},
+		resource.TestStep{PreConfig: func() { victim(); on(t, "rm /srv/web/conf.d") }, Config: config},
+		resource.TestStep{PreConfig: func() { on(t, "mv /srv/web/conf.d /srv/web/away; ln -s /srv/source /srv/web/conf.d") }, Config: config, Destroy: true, ExpectError: regexp.MustCompile(`symbolic\s+link`)},
+		resource.TestStep{PreConfig: func() { victim(); on(t, "rm /srv/web/conf.d; mv /srv/web/away /srv/web/conf.d; chmod 777 /srv/web") }, Config: config, ExpectError: regexp.MustCompile(`write\s+access\s+for\s+others`)},
+		resource.TestStep{PreConfig: func() { on(t, "chmod 755 /srv/web") }, Config: config},
+	)
+}
+
+func TestAccContainerStopFirst(t *testing.T) {
+	containerServer(t)
+	var id string
+	bad := "  command = [\"sh\", \"-c\", \"echo broken-on-purpose; exit 3\"]\n"
+	hangs := "  command = [\"sleep\", \"1000\"]\n"
+	containerSteps(t,
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), Check: anotherContainer(t, &id)},
+		resource.TestStep{Config: sshRoot(web("two", containerReload+bad)), ExpectError: regexp.MustCompile("broken-on-purpose")},
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id))},
+		resource.TestStep{Config: sshRoot(web("two", containerReload+hangs)), ExpectError: regexp.MustCompile(`not\s+healthy`)},
+		resource.TestStep{Config: sshRoot(web("one", containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id))},
+		resource.TestStep{Config: sshRoot(web("two", containerReload+"  memory_mb = 64\n")), Check: resource.ComposeTestCheckFunc(served(t, "two"), anotherContainer(t, &id))},
+		resource.TestStep{Config: sshRoot(strings.Replace(web("two", containerReload), "back  = {}", "missing = {}", 1)), ExpectError: regexp.MustCompile(`network\s+missing\s+not\s+found`)},
+		resource.TestStep{Config: sshRoot(web("two", containerReload+"  mounts = { \"/x\" = { source = \"/srv/none\" } }\n")), ExpectError: regexp.MustCompile(`no\s+/srv/none\s+to\s+mount`)},
+		resource.TestStep{Config: sshRoot(web("two", containerReload+"  memory_mb = 64\n")), Check: resource.ComposeTestCheckFunc(served(t, "two"), sameContainer(t, &id))},
+	)
+}
+
+// startRequests sends requests to the name and the alias without a pause, until the returned function stops it and gives the failures.
+func startRequests(t *testing.T) func() {
+	t.Helper()
+	on(t, `docker exec -d client sh -c 'rm -f /tmp/stop; : > /tmp/failed; n=0; while [ ! -e /tmp/stop ]; do for host in web www; do curl -sS -f -m 10 -o /dev/null "http://$host/" 2>> /tmp/failed || echo "$host" >> /tmp/failed; n=$((n + 1)); done; done; echo $n > /tmp/sent'`)
+	return func() {
+		t.Helper()
+		if got := on(t, `docker exec client sh -c 'touch /tmp/stop; while [ ! -e /tmp/sent ]; do sleep 0.1; done; [ "$(cat /tmp/sent)" -gt 200 ] || echo "only $(cat /tmp/sent) requests"; cat /tmp/failed; rm /tmp/sent'`); got != "" {
+			t.Errorf("requests failed: %s", got)
+		}
+	}
+}
+
+func TestAccContainerStartFirst(t *testing.T) {
+	containerServer(t)
+	var id string
+	var stop func()
+	beside := containerReload + "  start_first = true\n"
+	hangs := "  command = [\"sleep\", \"1000\"]\n"
+	var addresses <-chan string
+	containerSteps(t,
+		resource.TestStep{Config: sshRoot(web("one", beside)), Check: anotherContainer(t, &id)},
+		resource.TestStep{
+			PreConfig: func() {
+				stop = startRequests(t)
+				addresses = inBackground(t, `for _ in $(seq 100); do docker ps --format '{{.Names}}' | grep -qx web.kilatera-new && break; sleep 0.2; done; sleep 2
+docker ps --format '{{.Names}}' | grep -cx web.kilatera-new; docker exec client nslookup www | grep -c '^Address: '`)
+			},
+			Config: sshRoot(web("two", beside+hangs)), ExpectError: regexp.MustCompile(`not\s+healthy`),
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				if got := <-addresses; got != "1\n1" {
+					t.Errorf("containers that start, and addresses of the alias: %q", got)
+				}
+			},
+			Config: sshRoot(web("one", beside)), Check: resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id)),
+		},
+		resource.TestStep{Config: sshRoot(web("two", beside+"  memory_mb = 64\n")), Check: resource.ComposeTestCheckFunc(anotherContainer(t, &id), served(t, "two"))},
+		resource.TestStep{Config: sshRoot(web("three", beside+"  memory_mb = 65\n")), Check: resource.ComposeTestCheckFunc(anotherContainer(t, &id), served(t, "three"))},
+		resource.TestStep{Config: sshRoot(web("four", beside+"  memory_mb = 65\n")), Check: resource.ComposeTestCheckFunc(sameContainer(t, &id), served(t, "four"), func(*terraform.State) error {
+			stop()
+			return nil
+		})},
+	)
+}
+
+// inBackground runs a script in the test server while Terraform works.
+func inBackground(t *testing.T, script string) <-chan string {
+	answer, done := make(chan string, 1), make(chan struct{})
+	t.Cleanup(func() { <-done })
+	go func() {
+		defer close(done)
+		out, err := newRemote("", []string{"docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(context.Background(), "", script)
+		if err != nil {
+			t.Error(err)
+		}
+		answer <- strings.TrimSpace(out)
+	}()
+	return answer
+}
+
+// killWhen kills the script of the apply, as a server that loses its power does, when the condition is true.
+func killWhen(t *testing.T, condition string) {
+	inBackground(t, `for _ in $(seq 300); do if `+condition+`; then pkill -9 -f 'kilatera-chec[k]'; exit; fi; sleep 0.1; done`)
+}
+
+func TestAccContainerInterrupted(t *testing.T) {
+	const hangs = "  command = [\"sleep\", \"1000\"]\n"
+	const newRuns = `docker ps --format '{{.Names}}' | grep -qx web.kilatera-new`
+	killed := regexp.MustCompile(`(?i)exit\s+status|killed`)
+	for _, c := range []struct {
+		name, first, broken, when string
+	}{
+		{"start_first", "  start_first = true\n", "  start_first = true\n" + hangs, newRuns},
+		{"stop first", "", hangs, `docker ps --format '{{.Names}}' | grep -qx web && docker ps -a --format '{{.Names}}' | grep -qx web.kilatera-old`},
+		{"reload", "", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			containerServer(t)
+			var id string
+			broken := web("two", containerReload+c.broken)
+			if c.name == "reload" {
+				broken = web("two", "  check = [\"nginx\", \"-t\"]\n  reload = [\"sleep\", \"1000\"]\n")
+				c.when = `docker ps -q --filter name='^web$' | xargs -r docker top | grep -q 'sleep 1000'`
+			}
+			containerSteps(t,
+				resource.TestStep{Config: sshRoot(web("one", containerReload+c.first)), Check: anotherContainer(t, &id)},
+				resource.TestStep{PreConfig: func() { killWhen(t, c.when) }, Config: sshRoot(broken), ExpectError: killed},
+				resource.TestStep{RefreshState: true, ExpectNonEmptyPlan: true},
+				// The next apply is also wrong, so the old container and files have to come back first.
+				resource.TestStep{Config: sshRoot(webWith(map[string]string{"site.conf": "servr {}"}, containerReload+c.first)), ExpectError: regexp.MustCompile("servr")},
+				resource.TestStep{
+					PreConfig: func() {
+						if err := resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id))(nil); err != nil {
+							t.Error(err)
+						}
+					},
+					Config: sshRoot(web("three", containerReload+c.first)), Check: resource.ComposeTestCheckFunc(served(t, "three"), sameContainer(t, &id)),
+				},
+			)
+		})
+	}
+	t.Run("create", func(t *testing.T) {
+		containerServer(t)
+		containerSteps(t,
+			resource.TestStep{PreConfig: func() { killWhen(t, newRuns) }, Config: sshRoot(web("one", containerReload+hangs)), ExpectError: killed},
+			resource.TestStep{Config: sshRoot(webWith(map[string]string{"other.conf": site("two")}, containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "two"), func(*terraform.State) error {
+				if got := on(t, "ls /srv/web/conf.d"); got != "other.conf" {
+					return fmt.Errorf("files: %s", got)
+				}
+				return nil
+			})},
+		)
+	})
+	// The old one is waste here: the new one was proven before the script died.
+	t.Run("before the old one goes", func(t *testing.T) {
+		containerServer(t)
+		var id string
+		config := sshRoot(web("one", containerReload+"  start_first = true\n"))
+		containerSteps(t,
+			resource.TestStep{Config: config, Check: anotherContainer(t, &id)},
+			resource.TestStep{PreConfig: func() {
+				on(t, "docker run -d --name web.kilatera-old --network front "+os.Getenv("KILATERA_TEST_IMAGE"))
+			}, RefreshState: true, ExpectNonEmptyPlan: true},
+			resource.TestStep{Config: config, Check: resource.ComposeTestCheckFunc(served(t, "one"), sameContainer(t, &id))},
+		)
+	})
+}
+
+// dropWhen ends the SSH connection, and leaves the script on the server alone.
+func dropWhen(t *testing.T, condition string) {
+	inBackground(t, `for _ in $(seq 300); do if `+condition+`; then pkill -9 sshd-session; exit; fi; sleep 0.1; done`)
+}
+
+func TestAccContainerDroppedConnection(t *testing.T) {
+	containerServer(t)
+	var id string
+	const newRuns = `docker ps --format '{{.Names}}' | grep -qx web.kilatera-new`
+	const oldStopped = `docker ps -a --format '{{.Names}}' | grep -qx web.kilatera-old`
+	dropped := regexp.MustCompile(`exit\s+status\s+255`)
+	// The health check is slow, so the connection drops while the script waits for it.
+	slow := func(config string) string {
+		return sshRoot(strings.Replace(config, `["wget"`, `["sh", "-c", "sleep 3; wget \"$@\"", "wget"`, 1))
+	}
+	containerSteps(t,
+		resource.TestStep{PreConfig: func() { dropWhen(t, newRuns) }, Config: slow(web("one", containerReload)), ExpectError: dropped},
+		// The script made the container without anybody listening, and a changed configuration may take it over.
+		resource.TestStep{Config: sshRoot(webWith(map[string]string{"other.conf": site("two")}, containerReload)), Check: resource.ComposeTestCheckFunc(served(t, "two"), anotherContainer(t, &id))},
+		resource.TestStep{PreConfig: func() { dropWhen(t, oldStopped) }, Config: slow(web("one", containerReload+"  memory_mb = 64\n")), ExpectError: dropped},
+		resource.TestStep{Config: slow(web("one", containerReload+"  memory_mb = 64\n")), Check: resource.ComposeTestCheckFunc(served(t, "one"), anotherContainer(t, &id))},
+	)
+}
+
+func TestAccContainerImport(t *testing.T) {
+	containerServer(t)
+	var id string
+	var stop func()
+	on(t, `mkdir -p /srv/web/conf.d; printf '%s' '`+site("one")+`' > /srv/web/conf.d/site.conf
+cat > /tmp/compose.yml <<Y
+name: theirs
+services:
+  www:
+    container_name: web
+    image: `+os.Getenv("KILATERA_TEST_IMAGE")+`
+    restart: unless-stopped
+    environment: { TOKEN: hidden-value }
+    volumes: ["/srv/web/conf.d:/etc/nginx/conf.d:ro"]
+    networks: [front]
+networks: { front: { external: true } }
+Y
+docker compose -f /tmp/compose.yml up -d --quiet-pull 2> /dev/null`)
+	config := sshRoot(web("one", containerReload+"  start_first = true\n"))
+	untouched := func() {
+		if id != "" && containerID(t, "web") != id {
+			t.Error("the container changed before the apply")
+		}
+		id = containerID(t, "web")
+	}
+	containerSteps(t,
+		resource.TestStep{PreConfig: untouched, Config: config, ExpectError: regexp.MustCompile(`(?s)did\s+not\s+make.*terraform\s+import`)},
+		resource.TestStep{
+			PreConfig: untouched, Config: config, ResourceName: "kilatera_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true,
+			ImportStateVerify: false,
+		},
+		resource.TestStep{
+			PreConfig: func() { untouched(); stop = startRequests(t) }, Config: config,
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("kilatera_container.web", plancheck.ResourceActionUpdate)}},
+			Check: resource.ComposeTestCheckFunc(served(t, "one"), anotherContainer(t, &id), func(s *terraform.State) error {
+				stop()
+				if got := on(t, "docker inspect web"); strings.Contains(got, "hidden-value") || strings.Contains(got, "com.docker.compose") {
+					return fmt.Errorf("something of Compose is left")
+				}
+				if strings.Contains(s.String(), "hidden-value") {
+					return fmt.Errorf("a value of the environment is in the state")
+				}
+				return nil
+			}),
+		},
+		resource.TestStep{
+			ResourceName: "kilatera_container.web", ImportState: true, ImportStateId: "web", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "name",
+			ImportStateVerifyIgnore: []string{"config", "mounts", "check", "reload", "start_first", "wait_seconds"},
+		},
+	)
+}
+
+func TestAccContainerDestroy(t *testing.T) {
+	containerServer(t)
+	on(t, "mkdir -p /srv/source; echo data > /srv/source/f")
+	more := `  mounts = { "/source" = { source = "/srv/source", read_only = false } }
+`
+	two := strings.Replace(web("one", containerReload+more), "config = {", `config = {
+    "/etc/more" = { directory = "/srv/web/more", files = { "a" = "a" } }`, 1)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: sshRoot(two)},
+			// A folder that leaves the configuration goes too.
+			{Config: sshRoot(web("one", containerReload+more)), Check: func(*terraform.State) error {
+				if got := on(t, "ls /srv/web"); got != "conf.d" {
+					return fmt.Errorf("left: %s", got)
+				}
+				on(t, "docker volume create precious; echo theirs > /srv/web/conf.d/theirs")
+				return nil
+			}, ExpectNonEmptyPlan: true},
+		},
+		CheckDestroy: func(*terraform.State) error {
+			got := on(t, "docker ps -a --format '{{.Names}}'; ls /srv/web/conf.d; cat /srv/source/f; docker volume ls -q; docker image inspect -f ok "+os.Getenv("KILATERA_TEST_IMAGE")+"; ls /var/lib/kilatera/containers")
+			if got != "client\ntheirs\ndata\nprecious\nok" {
+				return fmt.Errorf("left after destroy: %q", got)
+			}
+			return nil
+		},
+	})
+}
+
+func TestContainerRefusesWrongSettings(t *testing.T) {
+	t.Setenv("TF_ACC", "1")
+	const start = "provider \"kilatera\" { command = [\"false\"] }\nresource \"kilatera_container\" \"x\" {\n  name = \"xx\"\n  image = \"nginx\"\n"
+	for wrong, message := range map[string]string{
+		"networks = { host = {} }":                                                                              "networks",
+		"networks = { bridge = { aliases = [\"a\"] } }":                                                         "bridge",
+		"networks = { web = { aliases = [\"a b\"] } }":                                                          "a b",
+		"mounts = { \"data\" = { source = \"/srv\" } }":                                                         "absolute path",
+		"mounts = { \"/data\" = { source = \"volume\" } }":                                                      "absolute path",
+		"config = { \"/a\" = { directory = \"/b\", files = { \"../c\" = \"\" } } }":                             "file name",
+		"config = { \"/a\" = { directory = \"/b\", files = {} }, \"/c\" = { directory = \"/b\", files = {} } }": "one folder",
+		"config = { \"/a\" = { directory = \"/b\", files = {} } }\n mounts = { \"/a\" = { source = \"/b\" } }":  "both",
+		"healthcheck = { command = [] }":                                                                        "command",
+		"restart = \"sometimes\"":                                                                               "restart",
+		"memory_mb = 0":                                                                                         "at least",
+		"cpus = 0":                                                                                              "at least",
+		"cap_drop = [\"net raw\"]":                                                                              "net raw",
+		"reload = [\"true\"]":                                                                                   "config",
+	} {
+		t.Run(wrong, func(t *testing.T) {
+			if os.Getenv("TF_ACC_TERRAFORM_PATH") == "" {
+				t.Skip("needs the server of tests/run.sh")
+			}
+			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+				{Config: start + "  " + wrong + "\n}\n", PlanOnly: true, ExpectError: regexp.MustCompile("(?s)" + strings.ReplaceAll(message, " ", `\s+`))},
+			}})
+		})
+	}
+}

@@ -61,3 +61,21 @@ func modeAttribute(mode string) schema.StringAttribute {
 func versionAttribute(description string) schema.StringAttribute {
 	return schema.StringAttribute{Computed: true, Description: description}
 }
+
+// atLeast is a limit for a whole number and for a fraction.
+type atLeast float64
+
+func (v atLeast) Description(context.Context) string {
+	return fmt.Sprintf("must be at least %v", float64(v))
+}
+func (v atLeast) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
+func (v atLeast) ValidateInt64(ctx context.Context, req validator.Int64Request, resp *validator.Int64Response) {
+	if !req.ConfigValue.IsNull() && !req.ConfigValue.IsUnknown() && float64(req.ConfigValue.ValueInt64()) < float64(v) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value", "It "+v.Description(ctx)+".")
+	}
+}
+func (v atLeast) ValidateFloat64(ctx context.Context, req validator.Float64Request, resp *validator.Float64Response) {
+	if !req.ConfigValue.IsNull() && !req.ConfigValue.IsUnknown() && req.ConfigValue.ValueFloat64() < float64(v) {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value", "It "+v.Description(ctx)+".")
+	}
+}
