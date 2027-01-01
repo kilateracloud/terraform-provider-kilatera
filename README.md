@@ -16,13 +16,12 @@ Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resou
 - [`kilatera_compose_stack`](docs/resources/compose_stack.md): a Docker Compose stack that is started and healthy.
 - [`kilatera_docker_rootless`](docs/resources/docker_rootless.md): rootless Docker on Ubuntu, for a user of its own without sudo.
 - [`kilatera_path`](docs/data-sources/path.md) (data source): what is at a path on the server.
-- [`modules/postgres`](modules/postgres/README.md): Postgres 17 with a database for each product, dumps and encrypted copies.
 
 How it behaves:
 
 - **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_docker_rootless`, which is off by default.
 - **A plan reads the server.** It shows what somebody changed by hand.
-- **Docker runs as root or rootless.** `docker_host` of a stack and `rootless` of the Postgres module take the daemon of `kilatera_docker_rootless`.
+- **Docker runs as root or rootless.** `docker_host` of a stack takes the daemon of `kilatera_docker_rootless`.
 - **A path through a symbolic link is refused** for a folder, a file, a password, a certificate and the config of a container.
 - **Not here:** other users, SSH settings, firewalls, other packages, and the API of a cloud.
 
@@ -34,7 +33,7 @@ On the server:
 - A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
 - For a stack: Docker with the Compose plugin.
 - For `kilatera_container`: Docker, and the `flock` and `base64` programs. Ubuntu, Debian and Alpine have both programs. With `start_first`, also `nsenter` and `iptables`, so that no connection breaks.
-- For `kilatera_certificate` and the module `postgres`: the `openssl` program.
+- For `kilatera_certificate`: the `openssl` program.
 - For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
 
 On your computer:
@@ -118,7 +117,6 @@ terraform-provider-kilatera/
 ├── examples/             # examples that go into docs/
 ├── internal/provider/    # the provider: a file per resource, and its tests
 │   └── scripts/          # longer scripts that run on the server
-├── modules/postgres/     # Postgres with backups, made with this provider
 ├── tests/                # starts a server in a container and tests on it, and installs the packages
 └── main.go
 ```
@@ -145,7 +143,5 @@ Before the first release:
 2. Save it in the secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` of the environment `release`, not of the repository. Only a `v*` tag can use that environment, and the owner approves each run.
 3. Sign in at registry.terraform.io with GitHub, and add the public key.
 4. Publish this repository as a provider.
-
-A tag also pins the module: `git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=vX.Y.Z`.
 
 License: [MIT](LICENSE)

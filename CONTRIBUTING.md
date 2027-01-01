@@ -1,6 +1,6 @@
 # Contributing
 
-Provider code and its tests go in `internal/provider/`, and checks of the Postgres module go in `tests/run.sh`. See the [README](README.md#project-structure) for the project structure and [CONSTRAINTS.md](CONSTRAINTS.md) for the quality bar.
+Provider code and its tests go in `internal/provider/`, and `tests/run.sh` starts the server for them. See the [README](README.md#project-structure) for the project structure and [CONSTRAINTS.md](CONSTRAINTS.md) for the quality bar.
 
 Open a GitHub issue for a bug or an idea before a large change. Report a security problem as [SECURITY.md](SECURITY.md) says. Never put a password, a key or the address of a server in an issue.
 
@@ -56,9 +56,9 @@ After two failed attempts at the same problem, it stops and explains what it tri
 - `make docs` writes `docs/` from the descriptions in the code and from `examples/`. Never edit `docs/` by hand.
 - `make test` starts servers in containers and removes them. The rootless parts download packages from the internet.
 - `make scan` and the pre-commit hook refuse a file that can hide a problem from them, such as `.gitleaksignore`, `.shellcheckrc` or `.gitattributes`.
-- `make semgrep` and `make trivy` need Docker. CI runs Semgrep on each pull request, and Trivy once a week and when the images of the Postgres module change. A red Trivy does not block a merge, so look at it.
+- `make semgrep` needs Docker. CI runs it on each pull request.
 - If Semgrep is wrong, put `nosemgrep: <rule> -- <reason>` in a comment on that line.
-- To run one part, use `make test-<part>`: `provider`, `container`, `postgres`, `rootless`, `rootless-purge`, `rootless-stack`, `rootless-stack-hang` or `rootless-postgres`.
+- To run one part, use `make test-<part>`: `provider`, `container`, `rootless`, `rootless-purge`, `rootless-stack` or `rootless-stack-hang`.
 - The rootless parts use Ubuntu 26.04. After a merge and before a release, CI also runs them on 24.04. To do that yourself, use `UBUNTU=24.04 make test-rootless`.
 
 Branch names, in lowercase with hyphens ([Conventional Branch](https://conventionalbranch.org/#branch-naming-prefixes)):
@@ -84,7 +84,7 @@ Branch names, in lowercase with hyphens ([Conventional Branch](https://conventio
 ## Tags
 
 - Only the owner pushes tags. Never move or reuse one.
-- `v<major>.<minor>.<patch>`: runs all the checks, waits for the approval of the owner, then builds and signs the provider. The release refuses a commit that is not on `main`. It also pins the Postgres module. See [Deployment](README.md#deployment).
+- `v<major>.<minor>.<patch>`: runs all the checks, waits for the approval of the owner, then builds and signs the provider. The release refuses a commit that is not on `main`. See [Deployment](README.md#deployment).
 
 ## Local Hooks
 

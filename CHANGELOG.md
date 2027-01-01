@@ -4,7 +4,7 @@
 
 - Resource `kilatera_container`: a container without Docker Compose, so no file on the server has its settings. It writes the config files of the container, tests them before they reach it, and loads them without a restart. With `start_first`, a new container starts next to the old one, and takes over when it is healthy. When something fails, the old container and files come back. A container that Compose or a person made can be imported
 
-Nothing changes for the other resources and the module `postgres`.
+The module `postgres` is not in this repository any more. It has a repository of its own, for modules.
 
 ## 0.2.0
 
@@ -21,7 +21,7 @@ To move a configuration from 0.1.0:
 2. Change `source` in `required_providers` to `kilateracloud/kilatera` and `version` to `~> 0.2.0`. In the `source` of the module `postgres`, change `nandahadymulya` to `kilateracloud` and `ref` to `v0.2.0`. Where an application in the configuration has the old name of a network, change it too
 3. Run `terraform state replace-provider nandahadymulya/kilatera kilateracloud/kilatera`
 4. Run `terraform init`
-5. Only when a database has an underscore in its name: stop its applications, and run `docker compose down` in the folder of the module, `/mnt/postgres`. For rootless Docker, first type the `docker` function from the [README of the module](modules/postgres/README.md#rootless-docker). All databases are down until the next step ends. The data stays
+5. Only when a database has an underscore in its name: stop its applications, and run `docker compose down` in the folder of the module, `/mnt/postgres`. For rootless Docker, first type the `docker` function from the [README of the module](https://github.com/kilateracloud/terraform-provider-kilatera/blob/v0.2.0/modules/postgres/README.md#rootless-docker). All databases are down until the next step ends. The data stays
 6. Plan and apply. Postgres and its backup container restart
 7. Connect each other application to the new name of its network, and start it. If `docker network ls` still shows the old network, remove it with `docker network rm`
 

@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in the provider or the Postgres module is wrong
+description: Something in the provider is wrong
 labels: [bug]
 body:
   - type: markdown
