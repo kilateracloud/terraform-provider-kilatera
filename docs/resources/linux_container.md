@@ -137,7 +137,7 @@ Optional:
 
 Required:
 
-- `source` (String) Path on the server. It must exist.
+- `source` (String) Path on the server. It must exist. Only root should be able to change the folders above it: this resource does not check that. A user who can put a symbolic link in the path can give the container another file or folder.
 
 Optional:
 

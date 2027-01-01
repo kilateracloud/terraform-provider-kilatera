@@ -152,7 +152,7 @@ The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ub
 			"mounts": schema.MapNestedAttribute{
 				Optional: true, Description: "Files and folders of the server, by their path in the container. When a file that is mounted alone gets a new version, such as a new password, a running container keeps the old one until it restarts.",
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"source":    schema.StringAttribute{Required: true, Description: "Path on the server. It must exist.", Validators: []validator.String{isPath}},
+					"source":    schema.StringAttribute{Required: true, Description: "Path on the server. It must exist. Only root should be able to change the folders above it: this resource does not check that. A user who can put a symbolic link in the path can give the container another file or folder.", Validators: []validator.String{isPath}},
 					"read_only": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(true), Description: "Whether the container can only read it. Default true."},
 				}},
 			},
