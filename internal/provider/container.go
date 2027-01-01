@@ -40,6 +40,8 @@ const (
 	containerStaged      = "/var/lib/kilatera/containers/%s/staged/%d"
 	// A file with this in the state is one that Terraform did not write, or may not read.
 	notOurText = "(Terraform did not make this file. The next apply removes it.)"
+	// A command that somebody else gave can have a password or token in it.
+	notOurCommand = "(Terraform did not make this command. The next apply sets the one of the configuration.)"
 )
 
 type containerResource struct{ client }
@@ -124,6 +126,8 @@ What an apply does:
 **Files that Terraform does not know:** the folder of ` + "`config`" + ` belongs to this resource. A file that somebody else puts directly in it shows in the plan, and the apply removes it. Its text does not go in the state. Folders in it stay. When a folder is new in ` + "`config`" + `, also after an import, the apply refuses unknown files, and files with other text than in ` + "`files`" + `.
 
 Destroying it removes the container and the files of ` + "`config`" + `, and a folder of ` + "`config`" + ` only when it is empty. Volumes, images and the sources of ` + "`mounts`" + ` stay.
+
+**An import** does not read ` + "`command`" + `, because a command can have a secret in it: the plan shows only that the container has another one. The names of its environment values show, and not the values. The command of its health check does go in the state. So do not import a container with a password or token in its health check. If the state ever had a secret, such as one that was imported before, replace the secret: older copies of the state still have it.
 
 The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ubuntu, Debian and Alpine have.`,
 		Attributes: map[string]schema.Attribute{
@@ -371,13 +375,16 @@ func textSet(words []string) types.Set {
 func (m *containerModel) show(ctx context.Context, live *liveContainer, diags *diag.Diagnostics) {
 	was := m.settings(ctx, diags)
 	folders := m.folders(ctx, diags)
+	if slices.Equal(was.command, []string{notOurCommand}) {
+		was.command, m.Command = nil, types.ListNull(types.StringType)
+	}
 	got := settingsOf(live.container, live.image, m.Name.ValueString(), was)
 
 	m.Image = types.StringValue(got.image)
 	if !reflect.DeepEqual(got.command, was.command) {
 		m.Command = types.ListNull(types.StringType)
 		if got.command != nil {
-			m.Command = textList(got.command)
+			m.Command = textList([]string{notOurCommand})
 		}
 	}
 	if !reflect.DeepEqual(got.networks, was.networks) {

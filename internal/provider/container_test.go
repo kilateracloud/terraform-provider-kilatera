@@ -172,28 +172,30 @@ func TestAccContainerSettings(t *testing.T) {
 	containerSteps(t, steps...)
 }
 
+// byUs are the values of docker run that this resource gives to each container.
+const byUs = "--restart unless-stopped --security-opt no-new-privileges --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 "
+
 // A person made the container again with other settings.
 func TestAccContainerMadeAgain(t *testing.T) {
 	containerServer(t)
-	const ours = "--restart unless-stopped --security-opt no-new-privileges --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 "
 	image := os.Getenv("KILATERA_TEST_IMAGE")
 	config := sshRoot(fmt.Sprintf("resource \"kilatera_linux_container\" \"web\" {\n  name = \"web\"\n  image = %q\n  networks = { front = {} }\n}\n", image))
 	steps := []resource.TestStep{{Config: config}}
 	for name, command := range map[string]string{
-		"nothing changed":        ours + "--network front " + image,
-		"image":                  ours + "--network front web:other",
-		"command":                ours + "--network front " + image + " nginx -g 'daemon off;error_log stderr;'",
-		"network":                ours + "--network back " + image,
-		"mount":                  ours + "--network front -v /srv:/srv:ro " + image,
-		"volume":                 ours + "--network front -v precious:/srv " + image,
-		"read_only":              ours + "--network front --read-only --tmpfs /run --tmpfs /var/cache/nginx " + image,
-		"cap_drop":               ours + "--network front --cap-drop MKNOD " + image,
-		"cpus":                   ours + "--network front --cpus 1 " + image,
-		"pids_limit":             ours + "--network front --pids-limit 99 " + image,
-		"healthcheck":            ours + "--network front --health-cmd true " + image,
-		"environment":            ours + "--network front -e TOKEN=hidden-value " + image,
-		"port":                   ours + "--network front -p 127.0.0.1:8080:80 " + image,
-		"privileged":             ours + "--network front --privileged " + image,
+		"nothing changed":        byUs + "--network front " + image,
+		"image":                  byUs + "--network front web:other",
+		"command":                byUs + "--network front " + image + " nginx -g 'daemon off;error_log stderr;'",
+		"network":                byUs + "--network back " + image,
+		"mount":                  byUs + "--network front -v /srv:/srv:ro " + image,
+		"volume":                 byUs + "--network front -v precious:/srv " + image,
+		"read_only":              byUs + "--network front --read-only --tmpfs /run --tmpfs /var/cache/nginx " + image,
+		"cap_drop":               byUs + "--network front --cap-drop MKNOD " + image,
+		"cpus":                   byUs + "--network front --cpus 1 " + image,
+		"pids_limit":             byUs + "--network front --pids-limit 99 " + image,
+		"healthcheck":            byUs + "--network front --health-cmd true " + image,
+		"environment":            byUs + "--network front -e TOKEN=hidden-value " + image,
+		"port":                   byUs + "--network front -p 127.0.0.1:8080:80 " + image,
+		"privileged":             byUs + "--network front --privileged " + image,
 		"without our safeguards": "--restart unless-stopped --network front " + image,
 	} {
 		steps = append(steps, resource.TestStep{
@@ -658,4 +660,55 @@ docker run -d --name web --network front -v /srv/web/conf.d:/etc/nginx/conf.d:ro
 			Config: config, Check: served(t, "one"),
 		},
 	)
+}
+
+// planHides wants a plan without the text, which still shows that the command is another one.
+type planHides string
+
+func (secret planHides) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
+	plan, err := json.Marshal(req.Plan)
+	if err != nil {
+		resp.Error = err
+	} else if strings.Contains(string(plan), string(secret)) {
+		resp.Error = fmt.Errorf("%s is in the plan", secret)
+	} else if !strings.Contains(string(plan), "Terraform did not make this command") {
+		resp.Error = fmt.Errorf("the plan does not show the other command")
+	}
+}
+
+func TestAccContainerImportCommand(t *testing.T) {
+	image := os.Getenv("KILATERA_TEST_IMAGE")
+	with := func(command string) string {
+		return sshRoot(fmt.Sprintf("resource \"kilatera_linux_container\" \"web\" {\n  name = \"web\"\n  image = %q\n  networks = { front = {} }\n%s}\n", image, command))
+	}
+	for _, c := range []struct {
+		name, run, config string
+		kept              bool
+	}{
+		{"another command", image + " sh -c 'sleep 100000' hidden-value", with(""), false},
+		{"a command with another value", image + " sh -c 'sleep 100000' hidden-value", with("  command = [\"sh\", \"-c\", \"sleep 100000\", \"other-value\"]\n"), false},
+		{"a command that the configuration has", image + " sleep 100000", with("  command = [\"sleep\", \"100000\"]\n"), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			containerServer(t)
+			on(t, "docker run -d --name web "+byUs+"--network front "+c.run+" > /dev/null")
+			id := containerID(t, "web")
+			containerSteps(t,
+				resource.TestStep{Config: c.config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+				resource.TestStep{
+					Config:           c.config,
+					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{planHides("hidden-value")}},
+					Check: func(s *terraform.State) error {
+						if strings.Contains(s.String(), "hidden-value") {
+							return fmt.Errorf("the command is in the state")
+						}
+						if kept := containerID(t, "web") == id; kept != c.kept {
+							return fmt.Errorf("kept the container: %t", kept)
+						}
+						return nil
+					},
+				},
+			)
+		})
+	}
 }
