@@ -712,3 +712,24 @@ func TestAccContainerImportCommand(t *testing.T) {
 		})
 	}
 }
+
+// Docker deletes such a container when it stops, so it could not come back.
+func TestAccContainerRemovedWhenItStops(t *testing.T) {
+	containerServer(t)
+	on(t, "docker run -d --rm --name web --network front "+os.Getenv("KILATERA_TEST_IMAGE")+" > /dev/null")
+	id := containerID(t, "web")
+	config := sshRoot(web("one", containerReload))
+	containerSteps(t,
+		resource.TestStep{Config: config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+		resource.TestStep{Config: config, ExpectError: regexp.MustCompile(`docker\s+run\s+--rm`)},
+		resource.TestStep{
+			PreConfig: func() {
+				if got := on(t, "docker inspect -f '{{.Id}} {{.State.Status}}' web; ls /srv"); got != id+" running" {
+					t.Errorf("the refusal changed something: %q", got)
+				}
+				on(t, "docker rm -f web > /dev/null")
+			},
+			Config: config, Check: served(t, "one"),
+		},
+	)
+}

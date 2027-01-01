@@ -175,6 +175,7 @@ type inspectedContainer struct {
 			Config map[string]string
 		}
 		ReadonlyRootfs, Privileged, PublishAllPorts bool
+		AutoRemove                                  bool
 		Init                                        *bool
 		CapAdd, CapDrop, SecurityOpt                []string
 		GroupAdd, DNS, ExtraHosts                   []string
@@ -317,6 +318,7 @@ func unmanagedOf(c inspectedContainer, image *inspectedConfig) []string {
 	add(!hasNoNewPrivileges, "no-new-privileges is off")
 	add(h.LogConfig.Type != "json-file" || h.LogConfig.Config["max-size"] != "10m" || h.LogConfig.Config["max-file"] != "3", "other limits of the log")
 	add(h.Privileged, "privileged")
+	add(h.AutoRemove, "removal when it stops")
 	add(h.PublishAllPorts, "published ports")
 	for port := range h.PortBindings {
 		add(true, "published port "+port)

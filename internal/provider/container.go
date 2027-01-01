@@ -659,6 +659,9 @@ func (r *containerResource) apply(ctx context.Context, plan containerModel, befo
 			return r.forget(ctx, name, folders, oldFolders, diags)
 		}
 		replace = !same || len(reload) == 0
+		if replace && live.container.HostConfig.AutoRemove {
+			return fmt.Errorf("somebody started the container %[1]s with docker run --rm. Docker deletes it when it stops, so it could not come back after a failure. Nothing changed. Remove it yourself with docker rm --force %[1]s, and apply again", name)
+		}
 	}
 	if err := r.prepare(ctx, name, want, check, folders, oldFolders); err != nil {
 		return err
