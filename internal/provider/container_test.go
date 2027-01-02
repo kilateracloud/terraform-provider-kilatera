@@ -56,7 +56,7 @@ func containerServer(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("needs the server of tests/run.sh")
 	}
-	on(t, `docker network create front > /dev/null; docker network create back > /dev/null
+	on(t, `docker network create --subnet 10.99.0.0/24 front > /dev/null; docker network create back > /dev/null
 docker run -d --name client --network front --entrypoint sleep `+os.Getenv("KILATERA_TEST_IMAGE")+` 100000 > /dev/null`)
 	t.Cleanup(func() {
 		on(t, `docker ps -aq | xargs -r docker rm -f -v > /dev/null; docker network rm front back > /dev/null
@@ -207,6 +207,15 @@ func TestAccContainerMadeAgain(t *testing.T) {
 		"ulimits":                byUs + "--network front --ulimit nofile=1024 " + image,
 		"memory reservation":     byUs + "--network front --memory-reservation 32m " + image,
 		"stop timeout":           byUs + "--network front --stop-timeout 60 " + image,
+		"address":                byUs + "--network front --ip 10.99.0.9 " + image,
+		"terminal":               byUs + "--network front -t " + image,
+		"cpu quota":              byUs + "--network front --cpu-quota 50000 " + image,
+		"cpu shares":             byUs + "--network front --cpu-shares 512 " + image,
+		"swap":                   byUs + "--network front --memory 64m --memory-swap 128m " + image,
+		"oom score":              byUs + "--network front --oom-score-adj 500 " + image,
+		"dns options":            byUs + "--network front --dns-search example.com " + image,
+		"domain name":            byUs + "--network front --domainname example.com " + image,
+		"cgroup parent":          byUs + "--network front --cgroup-parent /other " + image,
 		"without our safeguards": "--restart unless-stopped --network front " + image,
 	} {
 		shown := map[string][2]string{
@@ -215,6 +224,15 @@ func TestAccContainerMadeAgain(t *testing.T) {
 			"shared memory":      {"unmanaged.0", "size of the shared memory"},
 			"memory reservation": {"unmanaged.0", "memory reservation"},
 			"stop timeout":       {"unmanaged.0", "stop timeout"},
+			"address":            {"unmanaged.0", "fixed address"},
+			"terminal":           {"unmanaged.0", "terminal or open input"},
+			"cpu quota":          {"unmanaged.0", "processor quota or shares"},
+			"cpu shares":         {"unmanaged.0", "processor quota or shares"},
+			"swap":               {"unmanaged.0", "swap"},
+			"oom score":          {"unmanaged.0", "out-of-memory settings"},
+			"dns options":        {"unmanaged.0", "DNS search or options"},
+			"domain name":        {"unmanaged.0", "domain name"},
+			"cgroup parent":      {"unmanaged.0", "parent cgroup"},
 		}[name]
 		steps = append(steps, resource.TestStep{
 			PreConfig: func() {
@@ -806,4 +824,35 @@ func TestAccContainerReplacementWarns(t *testing.T) {
 		}
 		return nil
 	}})
+}
+
+func TestAccContainerTwoAppliesAtOnce(t *testing.T) {
+	containerServer(t)
+	image := os.Getenv("KILATERA_TEST_IMAGE")
+	script := func(stdin string, args ...string) error {
+		_, err := newRemote("", []string{"docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(t.Context(), stdin, containerScript, args...)
+		return err
+	}
+	prepare := func(token, text string) {
+		if err := script("folder 0 /srv/web/conf.d\nfile 0 site.conf "+encode(text)+"\n", "prepare", "web", token, image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace := func(token string) error {
+		return script("", "replace", "web", token, "", "first", "60", "", "", "", "--network", "front", image)
+	}
+	prepare("first", "# one")
+	prepare("second", "# two")
+	if err := replace("first"); err == nil || !strings.Contains(err.Error(), "Another apply") || strings.Contains(err.Error(), "is back") {
+		t.Errorf("the first apply: %v", err)
+	}
+	if got := on(t, "docker ps -a --format '{{.Names}}'; ls -A /srv/web 2> /dev/null || true"); got != "client" {
+		t.Errorf("the first apply left: %s", got)
+	}
+	if err := replace("second"); err != nil {
+		t.Errorf("the second apply: %v", err)
+	}
+	if got := on(t, "cat /srv/web/conf.d/site.conf"); got != "# two" {
+		t.Errorf("files: %s", got)
+	}
 }

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
@@ -130,6 +131,10 @@ Destroying it removes the container and the files of ` + "`config`" + `, and a f
 **Volumes without a name:** when a container has one, such as from ` + "`VOLUME`" + ` in its image, a plan that replaces the container warns. The new container does not use the data in it.
 
 **An import** does not read ` + "`command`" + `, because a command can have a secret in it: the plan shows only that the container has another one. The names of its environment values show, and not the values. The command of its health check does go in the state. So do not import a container with a password or token in its health check. If the state ever had a secret, such as one that was imported before, replace the secret: older copies of the state still have it.
+
+It also does not show a fixed MAC address, and the limits of a disk in bytes or operations. A plan that replaces the container warns about ulimits, another runtime, and swap without a limit.
+
+**When a new container is not healthy**, the error has the last 15 lines of its log. Terraform and CI show them, so a program must not write a secret to its log.
 
 The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ubuntu, Debian and Alpine have.`,
 		Attributes: map[string]schema.Attribute{
@@ -307,6 +312,9 @@ func (r *containerResource) warnOfLosses(ctx context.Context, name string, diags
 	}
 	if ulimits := live.container.ulimits(); len(ulimits) > 0 {
 		diags.AddWarning("The container "+name+" has ulimits", "A new container gets only the ulimits that the Docker of the server gives to each container. Check that the program does not need another value: "+strings.Join(ulimits, ", ")+".")
+	}
+	if settings := live.container.unprovable(); len(settings) > 0 {
+		diags.AddWarning("The container "+name+" has settings that can go", "A new container gets only what the server gives to each container: "+strings.Join(settings, ", ")+".")
 	}
 	volumes := live.container.anonymousVolumes()
 	if len(volumes) == 0 {
@@ -616,7 +624,7 @@ func (l *liveContainer) add(words []string) error {
 }
 
 // prepare refuses what cannot work, and puts the new files in a folder of their own. Nothing that runs changes.
-func (r *containerResource) prepare(ctx context.Context, name string, want containerSettings, check []string, folders, before []configFolder) error {
+func (r *containerResource) prepare(ctx context.Context, name, token string, want containerSettings, check []string, folders, before []configFolder) error {
 	var in strings.Builder
 	for network := range want.networks {
 		fmt.Fprintf(&in, "network %s\n", network)
@@ -642,7 +650,7 @@ func (r *containerResource) prepare(ctx context.Context, name string, want conta
 			fmt.Fprintf(&in, "source %s\n", mount.source)
 		}
 	}
-	args := []string{want.image}
+	args := []string{token, want.image}
 	if len(check) > 0 {
 		args = append(args, want.checkArguments(check, staged)...)
 	}
@@ -704,7 +712,9 @@ func (r *containerResource) apply(ctx context.Context, plan containerModel, befo
 			return fmt.Errorf("somebody started the container %[1]s with docker run --rm. Docker deletes it when it stops, so it could not come back after a failure. Nothing changed. Remove it yourself with docker rm --force %[1]s, and apply again", name)
 		}
 	}
-	if err := r.prepare(ctx, name, want, check, folders, oldFolders); err != nil {
+	// Another apply can prepare its own files before this one uses them.
+	token := rand.Text()
+	if err := r.prepare(ctx, name, token, want, check, folders, oldFolders); err != nil {
 		return err
 	}
 	if replace {
@@ -716,10 +726,10 @@ func (r *containerResource) apply(ctx context.Context, plan containerModel, befo
 			way = "beside"
 		}
 		join, joinAgain := want.joins(name, way != "beside")
-		args := append([]string{id, way, strconv.FormatInt(wait, 10), want.healthcheck.shell(), join, joinAgain}, want.createArguments(name, way != "beside")...)
+		args := append([]string{token, id, way, strconv.FormatInt(wait, 10), want.healthcheck.shell(), join, joinAgain}, want.createArguments(name, way != "beside")...)
 		_, err = r.run(ctx, "", "replace", name, args...)
 	} else {
-		args := append(append([]string{id, strconv.Itoa(len(check))}, check...), reload...)
+		args := append(append([]string{token, id, strconv.Itoa(len(check))}, check...), reload...)
 		_, err = r.run(ctx, "", "reload", name, args...)
 	}
 	if err != nil {

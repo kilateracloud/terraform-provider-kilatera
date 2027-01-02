@@ -181,6 +181,13 @@ type inspectedContainer struct {
 		CapAdd, CapDrop, SecurityOpt                 []string
 		GroupAdd, DNS, ExtraHosts, DeviceCgroupRules []string
 		Memory, MemoryReservation, NanoCpus, ShmSize int64
+		MemorySwap, CPUQuota, CPUPeriod, CPUShares   int64
+		CPURealtimePeriod, CPURealtimeRuntime        int64
+		BlkioWeight, OomScoreAdj                     int64
+		MemorySwappiness                             *int64
+		OomKillDisable                               *bool
+		DNSSearch, DNSOptions, Links                 []string
+		CgroupParent, Runtime                        string
 		Ulimits                                      []struct{ Name string }
 		PidsLimit                                    *int64
 		PortBindings                                 map[string]any
@@ -192,7 +199,11 @@ type inspectedContainer struct {
 		RW                              bool
 	}
 	NetworkSettings struct {
-		Networks map[string]struct{ Aliases []string }
+		Networks map[string]struct {
+			Aliases    []string
+			DriverOpts map[string]string
+			IPAMConfig *struct{ IPv4Address, IPv6Address string }
+		}
 	}
 }
 
@@ -200,6 +211,8 @@ func (c inspectedContainer) shortID() string { return c.ID[:min(12, len(c.ID))] 
 
 type inspectedConfig struct {
 	Image, User, WorkingDir, Hostname, StopSignal string
+	Domainname, MacAddress                        string
+	Tty, OpenStdin                                bool
 	Env, Cmd, Entrypoint                          []string
 	Labels                                        map[string]string
 	Volumes                                       map[string]struct{}
@@ -271,6 +284,18 @@ func (c inspectedContainer) ulimits() []string {
 		names = append(names, limit.Name)
 	}
 	return sortedSet(names)
+}
+
+// unprovable are settings that the server also gives to each container, so they cannot be a difference.
+func (c inspectedContainer) unprovable() []string {
+	var found []string
+	if runtime := c.HostConfig.Runtime; runtime != "" && runtime != "runc" {
+		found = append(found, "runtime "+runtime)
+	}
+	if c.HostConfig.Memory > 0 && c.HostConfig.MemorySwap < 0 {
+		found = append(found, "swap without a limit")
+	}
+	return found
 }
 
 // settingsOf reads the settings of a container. What the image gives counts as not set, unless want has the same value.
@@ -369,6 +394,20 @@ func unmanagedOf(c inspectedContainer, image *inspectedConfig) []string {
 	add(h.CpusetCpus != "" || h.CpusetMems != "", "a set of processors or memory")
 	add(h.ShmSize != sharedMemory, "size of the shared memory")
 	add(h.MemoryReservation > 0, "memory reservation")
+	add(h.MemorySwap > 0 && h.MemorySwap != h.Memory || h.MemorySwappiness != nil && *h.MemorySwappiness >= 0, "swap")
+	add(h.CPUQuota != 0 || h.CPUPeriod != 0 || h.CPUShares != 0 || h.CPURealtimePeriod != 0 || h.CPURealtimeRuntime != 0, "processor quota or shares")
+	add(h.BlkioWeight != 0, "disk weight")
+	add(h.OomScoreAdj != 0 || h.OomKillDisable != nil && *h.OomKillDisable, "out-of-memory settings")
+	add(h.CgroupParent != "", "parent cgroup")
+	add(len(h.DNSSearch)+len(h.DNSOptions) > 0, "DNS search or options")
+	add(len(h.Links) > 0, "links to other containers")
+	add(c.Config.Domainname != "", "domain name")
+	add(c.Config.MacAddress != "", "fixed address")
+	for _, endpoint := range c.NetworkSettings.Networks {
+		add(endpoint.IPAMConfig != nil && (endpoint.IPAMConfig.IPv4Address != "" || endpoint.IPAMConfig.IPv6Address != ""), "fixed address")
+		add(len(endpoint.DriverOpts) > 0, "options of a network")
+	}
+	add(c.Config.Tty || c.Config.OpenStdin, "terminal or open input")
 	add(c.Config.StopTimeout != nil, "stop timeout")
 	add(h.Init != nil && *h.Init, "init")
 	add(len(h.GroupAdd) > 0, "extra groups")
