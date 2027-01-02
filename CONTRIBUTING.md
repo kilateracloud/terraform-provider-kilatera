@@ -1,6 +1,6 @@
 # Contributing
 
-Provider code and its tests go in `internal/provider/`, and `tests/run.sh` starts the server for them. See the [README](README.md#project-structure) for the project structure and [CONSTRAINTS.md](CONSTRAINTS.md) for the quality bar.
+The resources and their tests go in `internal/owl/`, and `tests/run.sh` starts the server for them. See the [README](README.md#project-structure) for the project structure and [CONSTRAINTS.md](CONSTRAINTS.md) for the quality bar.
 
 Open a GitHub issue for a bug or an idea before a large change. Report a security problem as [SECURITY.md](SECURITY.md) says. Never put a password, a key or the address of a server in an issue.
 
@@ -70,8 +70,8 @@ Branch names, in lowercase with hyphens ([Conventional Branch](https://conventio
 
 ### Add a resource
 
-1. Write the first test in `internal/provider/<name>_test.go`. It fails, because Terraform does not know the resource.
-2. Add `internal/provider/<name>.go`, and list it in `provider.go`. Start from a resource that exists, such as `directory.go`.
+1. Write the first test in `internal/owl/<name>_test.go`. It fails, because Terraform does not know the resource.
+2. Add `internal/owl/<name>.go`, and list it in `owl.go`. Start from a resource that exists, such as `directory.go`.
 3. Continue test by test: make it, refuse wrong input, repair a change made by hand, destroy it.
 4. Add `examples/resources/kilatera_<service>_<name>/resource.tf`. Add `import.sh` if the resource supports import.
 5. Run `make docs`, and add a line to [CHANGELOG.md](CHANGELOG.md).

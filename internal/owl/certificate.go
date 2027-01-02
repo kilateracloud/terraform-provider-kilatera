@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -20,6 +20,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 //go:embed scripts/certificate.sh
@@ -30,7 +32,7 @@ const certificateDays = 825
 const needsOpenssl = `command -v openssl > /dev/null 2>&1 || { echo "The server has no openssl. Install the package openssl on the server, then apply again." >&2; exit 1; }
 `
 
-const inCertificateFolder = inParent + `enter_folder() {
+const inCertificateFolder = ssh.InParent + `enter_folder() {
   enter_parent "$1"
   [ ! -L "$name" ] || refuse_link "$1"
   [ -d "$name" ] || { echo "$1 is not a folder." >&2; exit 1; }
@@ -136,7 +138,7 @@ func (r *certificateResource) ModifyPlan(ctx context.Context, req resource.Modif
 			return
 		}
 	}
-	if _, err := r.remote.run(ctx, "", needsOpenssl); err != nil {
+	if _, err := r.remote.Run(ctx, "", needsOpenssl); err != nil {
 		resp.Diagnostics.AddError("Could not make a certificate", err.Error())
 	}
 }
@@ -148,7 +150,7 @@ type certificateInfo struct {
 }
 
 func (r *certificateResource) read(ctx context.Context, before, folder string) (certificateInfo, error) {
-	out, err := r.remote.run(ctx, "", before+readCertificate, folder)
+	out, err := r.remote.Run(ctx, "", before+readCertificate, folder)
 	if err != nil {
 		return certificateInfo{}, err
 	}
@@ -185,7 +187,7 @@ func (r *certificateResource) apply(ctx context.Context, m *certificateModel, re
 	var err error
 	if !renew {
 		info, err = r.read(ctx, needsOpenssl, folder)
-		if errors.Is(err, errMissing) {
+		if errors.Is(err, ssh.ErrMissing) {
 			err = nil
 		} else if err == nil && slices.Equal(info.names, names) {
 			keep = info.version
@@ -193,7 +195,7 @@ func (r *certificateResource) apply(ctx context.Context, m *certificateModel, re
 	}
 	if err == nil {
 		common := names[0][:min(len(names[0]), 64)]
-		_, err = r.remote.run(ctx, "", certificateScript, folder, m.Owner.ValueString(), keep, strconv.Itoa(certificateDays), common, "DNS:"+strings.Join(names, ",DNS:"))
+		_, err = r.remote.Run(ctx, "", certificateScript, folder, m.Owner.ValueString(), keep, strconv.Itoa(certificateDays), common, "DNS:"+strings.Join(names, ",DNS:"))
 	}
 	if err == nil {
 		info, err = r.read(ctx, "", folder)
@@ -241,7 +243,7 @@ func (r *certificateResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 	info, err := r.read(ctx, "", m.Path.ValueString())
-	if errors.Is(err, errMissing) {
+	if errors.Is(err, ssh.ErrMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -266,7 +268,7 @@ func (r *certificateResource) Delete(ctx context.Context, req resource.DeleteReq
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	out, err := r.remote.run(ctx, "", inCertificateFolder+`[ -e "$1" ] || [ -L "$1" ] || exit 0
+	out, err := r.remote.Run(ctx, "", inCertificateFolder+`[ -e "$1" ] || [ -L "$1" ] || exit 0
 enter_folder "$1"
 rm -f server.key server.crt
 if [ -n "$(ls -A)" ]; then echo kept; else cd ..; rmdir "$name"; fi`, m.Path.ValueString())

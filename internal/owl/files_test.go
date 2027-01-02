@@ -1,53 +1,14 @@
-package provider
+package owl
 
 import (
-	"context"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/providerserver"
-	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
-
-var factories = map[string]func() (tfprotov6.ProviderServer, error){
-	"kilatera": providerserver.NewProtocol6WithError(New("test")()),
-}
-
-func TestQuote(t *testing.T) {
-	r := &remote{command: []string{"sh", "-c"}, ssh: true, slots: make(chan struct{}, 1)}
-	want := `it's $HOME "x"` + "\n; rm *"
-	got, err := r.run(context.Background(), "in", `cat; printf %s "$1"`, want)
-	if err != nil || got != "in"+want {
-		t.Fatalf("got %q, %v", got, err)
-	}
-}
-
-// on runs a script in the test server, which tests/run.sh starts.
-func on(t *testing.T, script string) string {
-	t.Helper()
-	out, err := newRemote("", []string{"docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(context.Background(), "", script)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.TrimSpace(out)
-}
-
-func sshRoot(config string) string {
-	return `provider "kilatera" { host = "test-server" }` + "\n" + config
-}
-
-func sshSudo(config string) string {
-	return `provider "kilatera" {
-  host = "test-sudo"
-  sudo = true
-}
-` + config
-}
 
 func files(rotation, content string) string {
 	return fmt.Sprintf(`
@@ -83,7 +44,7 @@ func TestAccFiles(t *testing.T) {
 		return nil
 	}
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		CheckDestroy: func(*terraform.State) error {
 			if got := on(t, "ls /srv/test/deep"); got != "data" {
 				return fmt.Errorf("left after destroy: %q", got)
@@ -128,25 +89,6 @@ func TestAccFiles(t *testing.T) {
 	})
 }
 
-func stack(command string) string {
-	return fmt.Sprintf(`
-resource "kilatera_owl_directory" "s" { path = "/srv/stack" }
-resource "kilatera_owl_stack" "s" {
-  directory    = kilatera_owl_directory.s.path
-  wait_seconds = 20
-  content      = <<-Y
-    name: stack
-    services:
-      one:
-        image: %s
-        init: true
-        entrypoint: [sh, -c]
-        command: ["%s"]
-  Y
-}
-`, os.Getenv("KILATERA_TEST_IMAGE"), command)
-}
-
 func TestAccLinks(t *testing.T) {
 	const folder = "resource \"kilatera_owl_directory\" \"d\" {\n  path  = \"/srv/theirs\"\n  owner = \"1000:1000\"\n}\n"
 	const victims = `cat /root/victim/f; stat -c '%u %a' /root/victim /root/victim/f`
@@ -188,7 +130,7 @@ func TestAccLinks(t *testing.T) {
 			if c.refused {
 				steps[2].ExpectError = regexp.MustCompile(`symbolic\s+link`)
 			}
-			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps, CheckDestroy: func(*terraform.State) error {
+			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: Factories, Steps: steps, CheckDestroy: func(*terraform.State) error {
 				if got := on(t, victims); got != "not-yours\n0 700\n0 600" {
 					return fmt.Errorf("something behind the link changed: %q", got)
 				}
@@ -221,7 +163,7 @@ resource "kilatera_owl_directory" "sub" { path = "${kilatera_owl_directory.d.pat
 			on(t, "mkdir -p /root/victim/folder; echo secret > /root/victim/file")
 			t.Cleanup(func() { on(t, "rm -rf /root/victim /srv/theirs") })
 			resource.Test(t, resource.TestCase{
-				ProtoV6ProviderFactories: factories,
+				ProtoV6ProviderFactories: Factories,
 				CheckDestroy: func(*terraform.State) error {
 					if got := on(t, "ls /root/victim; cat /root/victim/file"); got != "file\nfolder\nsecret" {
 						return fmt.Errorf("something behind the link is gone: %q", got)
@@ -241,50 +183,5 @@ resource "kilatera_owl_directory" "sub" { path = "${kilatera_owl_directory.d.pat
 				},
 			})
 		})
-	}
-}
-
-func TestAccComposeStack(t *testing.T) {
-	running := func(*terraform.State) error {
-		if got := on(t, "docker ps -q --filter label=com.docker.compose.project=stack | wc -l"); got != "1" {
-			return fmt.Errorf("%s containers run", got)
-		}
-		return nil
-	}
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
-		CheckDestroy: func(*terraform.State) error {
-			if got := on(t, "docker ps -aq --filter label=com.docker.compose.project=stack; ls /srv"); strings.Contains(got, "stack") || strings.Contains(got, "\n") {
-				return fmt.Errorf("left after destroy: %q", got)
-			}
-			return nil
-		},
-		Steps: []resource.TestStep{
-			{Config: sshRoot(stack("sleep 1000")), Check: running},
-			{PreConfig: func() { on(t, "cd /srv/stack && docker compose stop -t 1 2> /dev/null") }, Config: sshRoot(stack("sleep 1000")), Check: running},
-			{PreConfig: func() { on(t, "cd /srv/stack && docker compose down -t 1 2> /dev/null") }, Config: sshRoot(stack("sleep 1000")), Check: running},
-			{Config: sshRoot(stack("echo broken-on-purpose; exit 3")), ExpectError: regexp.MustCompile("broken-on-purpose")},
-			{Config: sshRoot(stack("sleep 1001")), Check: running},
-			{Config: sshRoot(strings.Replace(stack("sleep 1001"), "services:", "servicez:", 1)), ExpectError: regexp.MustCompile("servicez")},
-			{Config: sshRoot(stack("sleep 1001")), PlanOnly: true},
-		},
-	})
-}
-
-func TestAccRootlessNeedsUbuntu(t *testing.T) {
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
-		Steps:                    []resource.TestStep{{Config: sshSudo(rootless("apps", "")), ExpectError: regexp.MustCompile("Only Ubuntu is supported")}},
-	})
-}
-
-func TestServerIsOnlyNeededByItsResources(t *testing.T) {
-	s := newCertificateServer(t)
-	resp, err := s.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "kilatera_owl_certificate", CurrentState: s.config("web")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := errorText(resp.Diagnostics); !strings.Contains(got, "host") || !strings.Contains(got, "resource on a server") {
-		t.Fatalf("got %q, want an error that names host", got)
 	}
 }

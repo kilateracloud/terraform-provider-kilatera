@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"maps"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 // containerSettings is what decides whether a container has to be replaced. Lists that have no order are sorted, and empty ones are nil.
@@ -43,7 +45,7 @@ func (h *containerHealthcheck) shell() string {
 	}
 	words := make([]string, len(h.command))
 	for i, word := range h.command {
-		words[i] = quote(word)
+		words[i] = ssh.Quote(word)
 	}
 	return strings.Join(words, " ")
 }

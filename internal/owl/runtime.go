@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -20,19 +20,22 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
 )
 
-//go:embed scripts/docker_rootless.sh
-var dockerRootlessScript string
+//go:embed scripts/runtime.sh
+var runtimeScript string
 
-//go:embed scripts/docker_rootless_destroy.sh
-var dockerRootlessDestroyScript string
+//go:embed scripts/runtime_destroy.sh
+var runtimeDestroyScript string
 
-const dockerRootlessTimeout = 20 * time.Minute
+const runtimeTimeout = 20 * time.Minute
 
-type dockerRootlessResource struct{ client }
+type runtimeResource struct{ client }
 
-type dockerRootlessModel struct {
+type runtimeModel struct {
 	User           types.String `tfsdk:"user"`
 	MemoryMax      types.String `tfsdk:"memory_max"`
 	MemorySwapMax  types.String `tfsdk:"memory_swap_max"`
@@ -45,7 +48,7 @@ type dockerRootlessModel struct {
 	Running        types.Bool   `tfsdk:"running"`
 }
 
-func (r *dockerRootlessResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
+func (r *runtimeResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = "kilatera_owl_runtime"
 }
 
@@ -54,18 +57,18 @@ func limitAttribute(description string) schema.StringAttribute {
 		Optional: true, Computed: true,
 		Default:     stringdefault.StaticString("infinity"),
 		Description: description + " Default infinity.",
-		Validators:  []validator.String{matches(`^(infinity|[1-9][0-9]*[KMGT]?)$`, "a size such as 512M or 2G, or infinity")},
+		Validators:  []validator.String{utils.Matches(`^(infinity|[1-9][0-9]*[KMGT]?)$`, "a size such as 512M or 2G, or infinity")},
 	}
 }
 
-func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+func (r *runtimeResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "The place where containers run: rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.",
 		Attributes: map[string]schema.Attribute{
 			"user": schema.StringAttribute{
 				Required:      true,
 				Description:   "User that runs the daemon. Made when it does not exist, without a password or a login shell. One with rights as strong as root, such as sudo or the group docker, is refused.",
-				Validators:    []validator.String{matches(`^[a-z_][a-z0-9_-]{0,31}$`, "a Linux user name")},
+				Validators:    []validator.String{utils.Matches(`^[a-z_][a-z0-9_-]{0,31}$`, "a Linux user name")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"memory_max":      limitAttribute("Memory for the daemon and all its containers together, such as 2G."),
@@ -101,7 +104,7 @@ func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequ
 	}
 }
 
-func (r *dockerRootlessResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+func (r *runtimeResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	var user types.String
 	if !req.Plan.Raw.IsNull() {
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("running"), true)...)
@@ -110,7 +113,7 @@ func (r *dockerRootlessResource) ModifyPlan(ctx context.Context, req resource.Mo
 	if req.State.Raw.IsNull() {
 		return
 	}
-	var state dockerRootlessModel
+	var state runtimeModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if state.PurgeOnDestroy.ValueBool() && !user.Equal(state.User) {
 		resp.Diagnostics.AddWarning("This deletes the user "+state.User.ValueString()+" and all its data",
@@ -118,11 +121,11 @@ func (r *dockerRootlessResource) ModifyPlan(ctx context.Context, req resource.Mo
 	}
 }
 
-func (r *dockerRootlessResource) apply(ctx context.Context, m *dockerRootlessModel, diags *diag.Diagnostics) {
-	ctx, cancel := context.WithTimeout(ctx, dockerRootlessTimeout)
+func (r *runtimeResource) apply(ctx context.Context, m *runtimeModel, diags *diag.Diagnostics) {
+	ctx, cancel := context.WithTimeout(ctx, runtimeTimeout)
 	defer cancel()
 	user := m.User.ValueString()
-	_, err := r.remote.run(ctx, "", dockerRootlessScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
+	_, err := r.remote.Run(ctx, "", runtimeScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
 	if err == nil {
 		err = r.read(ctx, m)
 	}
@@ -132,8 +135,8 @@ func (r *dockerRootlessResource) apply(ctx context.Context, m *dockerRootlessMod
 }
 
 // read fills in what is on the server.
-func (r *dockerRootlessResource) read(ctx context.Context, m *dockerRootlessModel) error {
-	out, err := r.remote.run(ctx, "", `[ "$(id -u)" = 0 ] || { echo "This needs root: log in as root, or set sudo = true in the provider." >&2; exit 1; }
+func (r *runtimeResource) read(ctx context.Context, m *runtimeModel) error {
+	out, err := r.remote.Run(ctx, "", `[ "$(id -u)" = 0 ] || { echo "This needs root: log in as root, or set sudo = true in the provider." >&2; exit 1; }
 uid=$(id -u "$1" 2> /dev/null) || exit 44
 home=$(getent passwd "$1" | cut -d: -f6)
 running=false
@@ -168,8 +171,8 @@ echo "$uid" "$(start /etc/subuid "$1")" "$(start /etc/subgid "$1")" "$running" "
 	return nil
 }
 
-func (r *dockerRootlessResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var m dockerRootlessModel
+func (r *runtimeResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var m runtimeModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -180,8 +183,8 @@ func (r *dockerRootlessResource) Create(ctx context.Context, req resource.Create
 	}
 }
 
-func (r *dockerRootlessResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var m dockerRootlessModel
+func (r *runtimeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var m runtimeModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -192,14 +195,14 @@ func (r *dockerRootlessResource) Update(ctx context.Context, req resource.Update
 	}
 }
 
-func (r *dockerRootlessResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var m dockerRootlessModel
+func (r *runtimeResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var m runtimeModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	err := r.read(ctx, &m)
-	if errors.Is(err, errMissing) {
+	if errors.Is(err, ssh.ErrMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -210,20 +213,20 @@ func (r *dockerRootlessResource) Read(ctx context.Context, req resource.ReadRequ
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }
 
-func (r *dockerRootlessResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var m dockerRootlessModel
+func (r *runtimeResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var m runtimeModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, dockerRootlessTimeout)
+	ctx, cancel := context.WithTimeout(ctx, runtimeTimeout)
 	defer cancel()
-	_, err := r.remote.run(ctx, "", dockerRootlessDestroyScript, m.User.ValueString(), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
+	_, err := r.remote.Run(ctx, "", runtimeDestroyScript, m.User.ValueString(), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
 	if err != nil {
 		resp.Diagnostics.AddError("Could not remove rootless Docker of "+m.User.ValueString(), err.Error())
 	}
 }
 
-func (r *dockerRootlessResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *runtimeResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("user"), req, resp)
 }

@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -30,6 +30,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
 )
 
 //go:embed scripts/container.sh
@@ -110,7 +113,7 @@ func (r *containerResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		return schema.ListAttribute{Optional: true, ElementType: types.StringType, Description: description}
 	}
 	seconds := func(byDefault, least int64, description string) schema.Int64Attribute {
-		return schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(byDefault), Validators: []validator.Int64{atLeast(least)}, Description: fmt.Sprintf("%s Default %d.", description, byDefault)}
+		return schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(byDefault), Validators: []validator.Int64{utils.AtLeast(least)}, Description: fmt.Sprintf("%s Default %d.", description, byDefault)}
 	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: `A container on the Docker daemon of the login, without Docker Compose. Its settings are only in Terraform: no file on the server has them.
@@ -140,12 +143,12 @@ The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ub
 		Attributes: map[string]schema.Attribute{
 			"name": schema.StringAttribute{
 				Required: true, Description: "Name of the container. Other containers on its networks reach it under this name. Another name replaces it.",
-				Validators:    []validator.String{matches(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$`, "2 to 63 letters, digits, hyphens, dots or underscores, starting with a letter or digit")},
+				Validators:    []validator.String{utils.Matches(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$`, "2 to 63 letters, digits, hyphens, dots or underscores, starting with a letter or digit")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"image": schema.StringAttribute{
 				Required: true, Description: "Image with its tag, and best with its digest. It is downloaded only when the server does not have it, so a tag that moves changes nothing.",
-				Validators: []validator.String{matches(`^[a-zA-Z0-9][a-zA-Z0-9./:@_-]*$`, "an image, such as nginx:1.30-alpine")},
+				Validators: []validator.String{utils.Matches(`^[a-zA-Z0-9][a-zA-Z0-9./:@_-]*$`, "an image, such as nginx:1.30-alpine")},
 			},
 			"command": words("Command and its words. Default is the one of the image."),
 			"networks": schema.MapNestedAttribute{
@@ -182,13 +185,13 @@ The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ub
 			},
 			"restart": schema.StringAttribute{
 				Optional: true, Computed: true, Default: stringdefault.StaticString(containerRestart), Description: "When Docker starts it again: no, always, unless-stopped, on-failure or on-failure:<count>. Default unless-stopped.",
-				Validators: []validator.String{matches(`^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$`, "a restart policy: no, always, unless-stopped, on-failure or on-failure:<count>")},
+				Validators: []validator.String{utils.Matches(`^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$`, "a restart policy: no, always, unless-stopped, on-failure or on-failure:<count>")},
 			},
 			"read_only":  schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Whether the container cannot write outside its mounts. Default false."},
 			"cap_drop":   schema.SetAttribute{Optional: true, ElementType: types.StringType, Description: "Linux capabilities that the container does not get, such as NET_RAW or ALL."},
-			"memory_mb":  schema.Int64Attribute{Optional: true, Validators: []validator.Int64{atLeast(6)}, Description: "Memory limit in MB. The container gets no swap on top."},
-			"cpus":       schema.Float64Attribute{Optional: true, Validators: []validator.Float64{atLeast(0.01)}, Description: "How many processors it may use, such as 0.5."},
-			"pids_limit": schema.Int64Attribute{Optional: true, Validators: []validator.Int64{atLeast(1)}, Description: "How many processes and threads it may have."},
+			"memory_mb":  schema.Int64Attribute{Optional: true, Validators: []validator.Int64{utils.AtLeast(6)}, Description: "Memory limit in MB. The container gets no swap on top."},
+			"cpus":       schema.Float64Attribute{Optional: true, Validators: []validator.Float64{utils.AtLeast(0.01)}, Description: "How many processors it may use, such as 0.5."},
+			"pids_limit": schema.Int64Attribute{Optional: true, Validators: []validator.Int64{utils.AtLeast(1)}, Description: "How many processes and threads it may have."},
 			"start_first": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(false),
 				MarkdownDescription: "Whether a replacement starts next to the old container, so that requests always have an answer. Default false: the old one stops first. **Never use it for a program that writes to a folder, such as a database**, because two containers then write at the same time. The new one gets its names on the networks when it is healthy. For that it leaves and joins each network once, so connections that it opened before break. Before the old one stops, it refuses new connections and ends the open ones. Its address can still be in an answer of the DNS then, so a client must try the next address when one refuses. Most clients do. This needs the `nsenter` and `iptables` programs on the server. Without them, a connection can break at that moment.",
@@ -303,7 +306,7 @@ func (m containerModel) replaces(ctx context.Context, state containerModel) bool
 
 func (r *containerResource) warnOfLosses(ctx context.Context, name string, diags *diag.Diagnostics) {
 	live, err := r.live(ctx, name, nil)
-	if errors.Is(err, errMissing) {
+	if errors.Is(err, ssh.ErrMissing) {
 		return
 	}
 	if err != nil {
@@ -530,7 +533,7 @@ func (l *liveContainer) works() bool {
 }
 
 func (r *containerResource) run(ctx context.Context, stdin, action, name string, args ...string) (string, error) {
-	return r.remote.run(ctx, stdin, containerScript, append([]string{action, name}, args...)...)
+	return r.remote.Run(ctx, stdin, containerScript, append([]string{action, name}, args...)...)
 }
 
 func encode(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
@@ -677,7 +680,7 @@ func (r *containerResource) apply(ctx context.Context, plan containerModel, befo
 
 	read := func() (*liveContainer, error) {
 		live, err := r.live(ctx, name, folders)
-		if errors.Is(err, errMissing) {
+		if errors.Is(err, ssh.ErrMissing) {
 			return nil, nil
 		}
 		if err == nil && before == nil && !live.unclaimed && !live.unfinished {
@@ -792,7 +795,7 @@ func (r *containerResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 	live, err := r.live(ctx, m.Name.ValueString(), m.folders(ctx, &resp.Diagnostics))
-	if errors.Is(err, errMissing) {
+	if errors.Is(err, ssh.ErrMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}

@@ -1,8 +1,9 @@
-package provider
+package owl
 
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -11,6 +12,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
 )
 
 type secretResource struct{ client }
@@ -37,23 +41,12 @@ func (r *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"mode":  modeAttribute("0400"),
 			"value": schema.StringAttribute{
 				Optional: true, Sensitive: true, WriteOnly: true,
-				Validators:  []validator.String{notEmpty{}},
+				Validators:  []validator.String{utils.NotEmpty{}},
 				Description: "The secret, in place of a generated one. It replaces what the file has. Take it from an ephemeral variable: Terraform writes other variables, and text in the configuration, into a saved plan. Each plan sends it to the server over SSH, to see whether the file still has it. Without it again, the file keeps the last secret.",
 			},
 			"rotation": schema.StringAttribute{Optional: true, Description: "Any text, such as a date. Another text generates a new secret, and so does adding or removing it, also after an import. It does nothing with value."},
 			"version":  versionAttribute("Changes whenever the file is written, also by hand. Use it to restart what reads the secret."),
 		},
-	}
-}
-
-// notEmpty does not repeat the value in its error, as matches does.
-type notEmpty struct{}
-
-func (notEmpty) Description(context.Context) string               { return "must not be empty" }
-func (v notEmpty) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
-func (v notEmpty) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
-	if !req.ConfigValue.IsNull() && !req.ConfigValue.IsUnknown() && req.ConfigValue.ValueString() == "" {
-		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value", "It "+v.Description(ctx)+".")
 	}
 }
 
@@ -77,9 +70,9 @@ func (r *secretResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 		var file types.String
 		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("path"), &file)...)
 		// Every user of the server can see the arguments of a program, so the secret goes through the standard input.
-		out, err := r.remote.run(ctx, value.ValueString(), `[ -f "$1" ] || exit 0
+		out, err := r.remote.Run(ctx, value.ValueString(), ssh.IsOpened+`[ -f "$1" ] || exit 0
 exec 3< "$1"
-if [ -f /proc/self/fd/3 ] && [ "$(readlink /proc/self/fd/3)" = "$1" ] && cmp -s - /proc/self/fd/3; then echo same; fi`, file.ValueString())
+if is_opened 3 "$1" && cmp -s - /proc/self/fd/3; then echo same; fi`, file.ValueString())
 		if err != nil {
 			resp.Diagnostics.AddError("Could not compare "+file.ValueString(), err.Error())
 			return
@@ -94,15 +87,15 @@ if [ -f /proc/self/fd/3 ] && [ "$(readlink /proc/self/fd/3)" = "$1" ] && cmp -s 
 func (r *secretResource) apply(ctx context.Context, m *secretModel, value types.String, renew bool, diags *diag.Diagnostics) {
 	what, stdin := "keep", ""
 	if !value.IsNull() {
-		what, stdin = "given", sized(value.ValueString())
+		what, stdin = "given", ssh.Sized(value.ValueString())
 	} else if renew {
 		what = "renew"
 	}
-	_, err := r.remote.run(ctx, stdin, openNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
+	version, err := r.remote.Run(ctx, stdin, ssh.OpenNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
 if [ "$4" = given ]; then
   open_new "$1"
   receive
-  if [ -f "$1" ] && ( exec 4< "$1"; [ -f /proc/self/fd/4 ] && [ "$(readlink /proc/self/fd/4)" = "$1" ] && cmp -s /proc/self/fd/3 /proc/self/fd/4 ); then
+  if [ -f "$1" ] && ( exec 4< "$1"; is_opened 4 "$1" && cmp -s /proc/self/fd/3 /proc/self/fd/4 ); then
     rm -f "$new"
     new=
     exec 3< "$1"
@@ -118,16 +111,13 @@ else
 fi
 chown "$2" /proc/self/fd/3
 chmod "$3" /proc/self/fd/3
-[ -z "${new:-}" ] || mv -fT "$new" "$name"`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), what)
-	var info pathInfo
-	if err == nil {
-		info, err = r.remote.stat(ctx, m.Path.ValueString())
-	}
+[ -z "${new:-}" ] || mv -fT "$new" "$name"
+`+ssh.PrintVersion+` /proc/self/fd/3`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), what)
 	if err != nil {
 		diags.AddError("Could not write the secret "+m.Path.ValueString(), err.Error())
 		return
 	}
-	m.Version = types.StringValue(info.version)
+	m.Version = types.StringValue(strings.TrimSpace(version))
 }
 
 func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -163,19 +153,19 @@ func (r *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	info, err := r.remote.stat(ctx, m.Path.ValueString())
-	if errors.Is(err, errMissing) {
+	info, err := r.remote.Stat(ctx, m.Path.ValueString())
+	if errors.Is(err, ssh.ErrMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	if err == nil && info.kind != "file" {
+	if err == nil && info.Kind != "file" {
 		err = errors.New("it is not a file")
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Could not read "+m.Path.ValueString(), err.Error())
 		return
 	}
-	m.Owner, m.Mode, m.Version = types.StringValue(info.owner), types.StringValue(info.mode), types.StringValue(info.version)
+	m.Owner, m.Mode, m.Version = types.StringValue(info.Owner), types.StringValue(info.Mode), types.StringValue(info.Version)
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }
 
@@ -185,7 +175,7 @@ func (r *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := r.remote.run(ctx, "", removeFile, m.Path.ValueString()); err != nil {
+	if _, err := r.remote.Run(ctx, "", ssh.RemoveFile, m.Path.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Could not remove "+m.Path.ValueString(), err.Error())
 	}
 }

@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -11,6 +10,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/owl"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
 )
 
 type kilateraProvider struct{ version string }
@@ -36,7 +39,7 @@ func (p *kilateraProvider) Schema(_ context.Context, _ provider.SchemaRequest, r
 			"host": schema.StringAttribute{
 				Optional:    true,
 				Description: "Server as the ssh command knows it: a Host alias of ~/.ssh/config, or user@address.",
-				Validators:  []validator.String{matches(`^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$`, "a host alias or user@address")},
+				Validators:  []validator.String{utils.Matches(`^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$`, "a host alias or user@address")},
 			},
 			"sudo": schema.BoolAttribute{
 				Optional:    true,
@@ -58,7 +61,7 @@ func (p *kilateraProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 	if m.Host.IsUnknown() || m.Command.IsUnknown() {
-		missing := noServer{"The server is not known yet", "A resource on a server needs host or command of the provider at plan time."}
+		missing := diag.NewErrorDiagnostic("The server is not known yet", "A resource on a server needs host or command of the provider at plan time.")
 		resp.ResourceData, resp.DataSourceData = missing, missing
 		return
 	}
@@ -69,52 +72,18 @@ func (p *kilateraProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 	if m.Host.ValueString() == "" && len(command) == 0 {
-		missing := noServer{"Set host or command", "A resource on a server needs one of the two in the provider."}
+		missing := diag.NewErrorDiagnostic("Set host or command", "A resource on a server needs one of the two in the provider.")
 		resp.ResourceData, resp.DataSourceData = missing, missing
 		return
 	}
-	r := newRemote(m.Host.ValueString(), command, m.Sudo.ValueBool())
+	r := ssh.New(m.Host.ValueString(), command, m.Sudo.ValueBool())
 	resp.ResourceData, resp.DataSourceData = r, r
 }
 
 func (p *kilateraProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{
-		func() resource.Resource { return &directoryResource{} },
-		func() resource.Resource { return &fileResource{} },
-		func() resource.Resource { return &secretResource{} },
-		func() resource.Resource { return &certificateResource{} },
-		func() resource.Resource { return &composeResource{} },
-		func() resource.Resource { return &containerResource{} },
-		func() resource.Resource { return &dockerRootlessResource{} },
-	}
+	return owl.Resources()
 }
 
 func (p *kilateraProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{func() datasource.DataSource { return &pathDataSource{} }}
-}
-
-// noServer is the error of each resource that works on a server.
-type noServer struct{ summary, detail string }
-
-// client holds the connection; every resource embeds it.
-type client struct{ remote *remote }
-
-func (c *client) connect(data any, diags *diag.Diagnostics) {
-	if data == nil {
-		return
-	}
-	if missing, ok := data.(noServer); ok {
-		diags.AddError(missing.summary, missing.detail)
-		return
-	}
-	r, ok := data.(*remote)
-	if !ok {
-		diags.AddError("Unexpected provider data", fmt.Sprintf("%T", data))
-		return
-	}
-	c.remote = r
-}
-
-func (c *client) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	c.connect(req.ProviderData, &resp.Diagnostics)
+	return owl.DataSources()
 }

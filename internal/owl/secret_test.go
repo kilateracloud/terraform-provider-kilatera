@@ -1,16 +1,13 @@
-package provider
+package owl
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-framework/diag"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -51,13 +48,8 @@ func TestAccSecret(t *testing.T) {
 	}
 	var inode string
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
-		CheckDestroy: func(*terraform.State) error {
-			if got := on(t, "ls -A /srv"); got != "" {
-				return fmt.Errorf("left after destroy: %q", got)
-			}
-			return nil
-		},
+		ProtoV6ProviderFactories: Factories,
+		CheckDestroy:             expectOn(t, "ls -A /srv", ""),
 		Steps: []resource.TestStep{
 			{Config: config(`  value = ""` + "\n"), ExpectError: regexp.MustCompile("must not be empty")},
 			{
@@ -96,63 +88,15 @@ func TestAccSecret(t *testing.T) {
 			{
 				Config:           config("  rotation = \"1\"\n  value = terraform_data.later.output\n") + "resource \"terraform_data\" \"later\" { input = \"my-token-4\" }\n",
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate)}},
-				Check: func(*terraform.State) error {
-					if on(t, "cat /srv/secret") != "my-token-4" {
-						return fmt.Errorf("a value that is known only after the plan was not written")
-					}
-					return nil
-				},
+				Check:            expectOn(t, "cat /srv/secret", "my-token-4"),
 			},
 		},
 	})
 }
 
-func TestAccCutOff(t *testing.T) {
-	if os.Getenv("TF_ACC") == "" {
-		t.Skip("needs the server of tests/run.sh")
-	}
-	for _, bytes := range []string{"1", "9"} {
-		cut := newRemote("", []string{"sh", "-c", `head -c "$1" | { shift; docker exec -i "$0" "$@"; }`, os.Getenv("KILATERA_TEST_CONTAINER"), bytes}, false)
-		for name, write := range map[string]func() error{
-			"secret": func() error {
-				m := secretModel{Path: types.StringValue("/srv/cut/compose.yml"), Owner: types.StringValue("0:0"), Mode: types.StringValue("0400")}
-				var diags diag.Diagnostics
-				(&secretResource{client{remote: cut}}).apply(t.Context(), &m, types.StringValue("my-token-that-is-long"), false, &diags)
-				if !diags.HasError() {
-					return nil
-				}
-				return fmt.Errorf("%v", diags)
-			},
-			"file": func() error {
-				return cut.writeFile(t.Context(), "/srv/cut/compose.yml", "my-token-that-is-long", "0:0", "0400")
-			},
-			"stack": func() error {
-				m := composeModel{Directory: types.StringValue("/srv/cut"), Content: types.StringValue("my-token-that-is-long"), WaitSeconds: types.Int64Value(5)}
-				var diags diag.Diagnostics
-				(&composeResource{client{remote: cut}}).apply(t.Context(), m, &diags)
-				if !diags.HasError() {
-					return nil
-				}
-				return fmt.Errorf("%v", diags)
-			},
-		} {
-			t.Run(name+" after "+bytes, func(t *testing.T) {
-				on(t, "mkdir /srv/cut; printf old > /srv/cut/compose.yml")
-				t.Cleanup(func() { on(t, "rm -r /srv/cut") })
-				if err := write(); err == nil || !strings.Contains(err.Error(), "the connection ended") || strings.Contains(err.Error(), "my-to") {
-					t.Errorf("want an error about the connection, without the content, got %v", err)
-				}
-				if got := on(t, "cat /srv/cut/compose.yml; ls -A /srv/cut"); got != "oldcompose.yml" {
-					t.Errorf("a part was written, or a file is left: %q", got)
-				}
-			})
-		}
-	}
-}
-
 func TestAccSecretEmptyAtApply(t *testing.T) {
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		Steps: []resource.TestStep{{
 			Config: sshSudo(`resource "terraform_data" "t" {
   input = ""
@@ -167,13 +111,11 @@ resource "kilatera_owl_secret" "s" {
 }
 
 func TestAccSecretLinkedParent(t *testing.T) {
-	if os.Getenv("TF_ACC") == "" {
-		t.Skip("needs the server of tests/run.sh")
-	}
+	needsServer(t)
 	on(t, "mkdir /root/victim; ln -s /root/victim /srv/link")
 	t.Cleanup(func() { on(t, "rm -r /root/victim /srv/link") })
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		Steps: []resource.TestStep{{
 			Config: sshRoot(`resource "kilatera_owl_secret" "s" {
   path  = "/srv/link/secret"

@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -60,7 +60,7 @@ func errorText(diags []*tfprotov6.Diagnostic) string {
 
 func newCertificateServer(t *testing.T, command ...string) certificateServer {
 	t.Helper()
-	server, err := factories["kilatera"]()
+	server, err := Factories["kilatera"]()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestAccCertificate(t *testing.T) {
 	rotated := sshSudo(certificate(`["db", "db.example.com"]`, `rotation = "2"`))
 	renamed := sshSudo(certificate(`["other"]`, `rotation = "2"`))
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		PreCheck: func() {
 			on(t, "mkdir /srv/cert")
 			t.Cleanup(func() { on(t, "rm -rf /srv/cert") })
@@ -239,7 +239,7 @@ func TestAccCertificateStoppedBySignal(t *testing.T) {
 	config := fmt.Sprintf("provider \"kilatera\" { command = [\"docker\", \"exec\", \"-i\", \"-e\", \"PATH=/srv/signal/bin:/usr/sbin:/usr/bin:/sbin:/bin\", %q] }\n", os.Getenv("KILATERA_TEST_CONTAINER")) +
 		"resource \"kilatera_owl_certificate\" \"c\" {\n  path  = \"/srv/signal/tls\"\n  names = [\"db\"]\n}\n"
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		PreCheck: func() {
 			on(t, `mkdir -p /srv/signal/bin
 printf '#!/bin/sh\n[ "$1" != genrsa ] || { echo half; touch /srv/signal/stopped; kill -TERM "$PPID"; }\nexec /usr/bin/openssl "$@"\n' > /srv/signal/bin/openssl
@@ -262,7 +262,7 @@ func TestAccCertificateWithoutOpenssl(t *testing.T) {
 	}
 	untouched := `ls -A /srv/bare/new; ls -A /srv/bare/old; stat -c '%u %a' /srv/bare/old`
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		PreCheck: func() {
 			on(t, `mkdir -p /srv/bare/bin /srv/bare/new /srv/bare/old; chown 70:70 /srv/bare/old; chmod 755 /srv/bare/old
 for f in /usr/sbin/* /usr/bin/* /sbin/* /bin/*; do ln -sf "$f" /srv/bare/bin/; done
@@ -285,7 +285,7 @@ func TestAccCertificateLinks(t *testing.T) {
 	config := sshRoot(certificate(`["db"]`, ""))
 	refused := regexp.MustCompile(`symbolic\s+link`)
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		PreCheck: func() {
 			on(t, "mkdir -p /srv/cert /root/victim; echo secret > /root/victim/server.key; echo secret > /root/victim/server.crt; chmod 600 /root/victim/*")
 			t.Cleanup(func() { on(t, "rm -rf /srv/cert /root/victim") })
@@ -301,4 +301,15 @@ func TestAccCertificateLinks(t *testing.T) {
 			{PreConfig: func() { on(t, "rm /srv/cert/tls; mv /srv/cert/away /srv/cert/tls") }, Config: config},
 		},
 	})
+}
+
+func TestServerIsOnlyNeededByItsResources(t *testing.T) {
+	s := newCertificateServer(t)
+	resp, err := s.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "kilatera_owl_certificate", CurrentState: s.config("web")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := errorText(resp.Diagnostics); !strings.Contains(got, "host") || !strings.Contains(got, "resource on a server") {
+		t.Fatalf("got %q, want an error that names host", got)
+	}
 }

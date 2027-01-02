@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"fmt"
@@ -11,15 +11,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
-
-func expectOn(t *testing.T, script, want string) resource.TestCheckFunc {
-	return func(*terraform.State) error {
-		if got := on(t, script); got != want {
-			return fmt.Errorf("%s: got %q, want %q", script, got, want)
-		}
-		return nil
-	}
-}
 
 func rootless(user, more string) string {
 	return fmt.Sprintf("resource \"kilatera_owl_runtime\" \"r\" {\n  user = %q\n  %s\n}\n", user, more)
@@ -58,7 +49,7 @@ dpkg-deb -b /tmp/c /tmp/c.deb; dpkg -i /tmp/c.deb`, "apps", `containerd is in th
 			on(t, c.before)
 			t.Cleanup(func() { on(t, c.after) })
 			resource.Test(t, resource.TestCase{
-				ProtoV6ProviderFactories: factories,
+				ProtoV6ProviderFactories: Factories,
 				Steps:                    []resource.TestStep{{Config: sshSudo(rootless(c.user, "")), ExpectError: regexp.MustCompile(c.reason)}},
 			})
 		})
@@ -75,7 +66,7 @@ func TestAccDockerRootless(t *testing.T) {
 	off := rootless("apps", "memory_max = \"1G\"\n  disable_rootful = true")
 
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		CheckDestroy: func(s *terraform.State) error {
 			return expect(rootlessDocker+`docker info > /dev/null 2>&1 || echo stopped; id -nu apps; [ -d /home/apps/.local/share/docker ] && echo data; ls /var/lib/systemd/linger`, "stopped\napps\ndata")(s)
 		},
@@ -209,7 +200,7 @@ func TestAccDockerRootlessStack(t *testing.T) {
 	var daemon string
 	const all = `docker ps -aq --filter label=com.docker.compose.project=stack | wc -l`
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		CheckDestroy:             expectOn(t, rootDocker+`docker ps -aq; ls /srv`, ""),
 		Steps: []resource.TestStep{
 			{Config: hostedStack(`"tcp://10.0.0.1:2375"`), ExpectError: regexp.MustCompile("must be a socket")},
@@ -291,7 +282,7 @@ runuser -u apps -- ln -sf /var/run/docker.sock /run/user/$u/docker.sock`)
 func TestAccDockerRootlessStackHang(t *testing.T) {
 	config := hostedStack("kilatera_owl_runtime.r.docker_host")
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		CheckDestroy:             expectOn(t, `ls /srv`, ""),
 		Steps: []resource.TestStep{
 			{Config: direct(rootless("apps", ""))},
@@ -352,7 +343,7 @@ echo "purge stopped halfway" >&2
 exit 1`)
 	}
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		CheckDestroy: resource.ComposeTestCheckFunc(purged,
 			expectOn(t, `id -nu mine; cat /home/mine/keep; dpkg-query -W -f '${db:Status-Status}' uidmap; systemctl is-active ssh.service`, "mine\nkeep\ninstalledactive")),
 		Steps: []resource.TestStep{
@@ -524,7 +515,7 @@ done; ls /var/lib/systemd/linger 2> /dev/null || true`
 		}
 	}
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		CheckDestroy: resource.ComposeTestCheckFunc(
 			expectOn(t, `id guest 2> /dev/null || true; ls -d /home/guest 2> /dev/null || true`, ""),
 			expectOn(t, `dpkg-query -W -f '${db:Status-Status} ' docker-ce docker-ce-rootless-extras; ls /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc`, "installed installed /etc/apt/keyrings/docker.asc\n/etc/apt/sources.list.d/docker.sources"),
@@ -554,5 +545,12 @@ printf '[Service]\nDelegate=cpu cpuset io memory pids\n' > /etc/systemd/system/u
 				Config: direct(rootless("guest", "purge_on_destroy = true")),
 				Check:  expectOn(t, others, "guest\nguest"),
 			}},
+	})
+}
+
+func TestAccRootlessNeedsUbuntu(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: Factories,
+		Steps:                    []resource.TestStep{{Config: sshSudo(rootless("apps", "")), ExpectError: regexp.MustCompile("Only Ubuntu is supported")}},
 	})
 }

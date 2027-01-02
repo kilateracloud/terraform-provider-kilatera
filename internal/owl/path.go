@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 type pathDataSource struct{ client }
@@ -47,16 +49,16 @@ func (d *pathDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	info, err := d.remote.stat(ctx, m.Path.ValueString())
+	info, err := d.remote.Stat(ctx, m.Path.ValueString())
 	switch {
-	case errors.Is(err, errMissing):
+	case errors.Is(err, ssh.ErrMissing):
 		m.Exists = types.BoolValue(false)
 	case err != nil:
 		resp.Diagnostics.AddError("Could not look at "+m.Path.ValueString(), err.Error())
 		return
 	default:
 		m.Exists = types.BoolValue(true)
-		m.Owner, m.Mode, m.Version = types.StringValue(info.owner), types.StringValue(info.mode), types.StringValue(info.version)
+		m.Owner, m.Mode, m.Version = types.StringValue(info.Owner), types.StringValue(info.Mode), types.StringValue(info.Version)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }

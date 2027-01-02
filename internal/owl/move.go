@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -45,10 +45,10 @@ func (r *certificateResource) MoveState(ctx context.Context) []resource.StateMov
 	return fromOldName(ctx, r, "kilatera_certificate")
 }
 
-func (r *composeResource) MoveState(ctx context.Context) []resource.StateMover {
+func (r *stackResource) MoveState(ctx context.Context) []resource.StateMover {
 	return fromOldName(ctx, r, "kilatera_compose_stack")
 }
 
-func (r *dockerRootlessResource) MoveState(ctx context.Context) []resource.StateMover {
+func (r *runtimeResource) MoveState(ctx context.Context) []resource.StateMover {
 	return fromOldName(ctx, r, "kilatera_docker_rootless")
 }

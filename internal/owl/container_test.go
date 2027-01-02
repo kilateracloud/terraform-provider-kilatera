@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 const containerReload = `  check  = ["nginx", "-t"]
@@ -53,9 +55,7 @@ resource "kilatera_owl_container" "web" {
 // containerServer makes the networks and a client, and removes everything afterwards.
 func containerServer(t *testing.T) {
 	t.Helper()
-	if os.Getenv("TF_ACC") == "" {
-		t.Skip("needs the server of tests/run.sh")
-	}
+	needsServer(t)
 	on(t, `docker network create --subnet 10.99.0.0/24 front > /dev/null; docker network create back > /dev/null
 docker run -d --name client --network front --entrypoint sleep `+os.Getenv("KILATERA_TEST_IMAGE")+` 100000 > /dev/null`)
 	t.Cleanup(func() {
@@ -80,7 +80,7 @@ func served(t *testing.T, want string) resource.TestCheckFunc {
 
 func containerSteps(t *testing.T, steps ...resource.TestStep) {
 	t.Helper()
-	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
+	resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: Factories, Steps: steps})
 }
 
 func sameContainer(t *testing.T, id *string) resource.TestCheckFunc {
@@ -446,7 +446,7 @@ func inBackground(t *testing.T, script string) <-chan string {
 	t.Cleanup(func() { <-done })
 	go func() {
 		defer close(done)
-		out, err := newRemote("", []string{"docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(context.Background(), "", script)
+		out, err := ssh.New("", []string{"docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER")}, false).Run(context.Background(), "", script)
 		if err != nil {
 			t.Error(err)
 		}
@@ -628,7 +628,7 @@ func TestAccContainerDestroy(t *testing.T) {
 	two := strings.Replace(web("one", containerReload+more), "config = {", `config = {
     "/etc/more" = { directory = "/srv/web/more", files = { "a" = "a" } }`, 1)
 	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: factories,
+		ProtoV6ProviderFactories: Factories,
 		Steps: []resource.TestStep{
 			{Config: sshRoot(two)},
 			// A folder that leaves the configuration goes too.
@@ -675,7 +675,7 @@ func TestContainerRefusesWrongSettings(t *testing.T) {
 			if os.Getenv("TF_ACC_TERRAFORM_PATH") == "" {
 				t.Skip("needs the server of tests/run.sh")
 			}
-			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: []resource.TestStep{
+			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: Factories, Steps: []resource.TestStep{
 				{Config: start + "  " + wrong + "\n}\n", PlanOnly: true, ExpectError: regexp.MustCompile("(?s)" + strings.ReplaceAll(message, " ", `\s+`))},
 			}})
 		})
@@ -782,7 +782,7 @@ func TestAccContainerReplacementWarns(t *testing.T) {
 	on(t, "docker commit --change 'VOLUME /data/' --change 'ENTRYPOINT [\"env\"]' client web:volume > /dev/null")
 	containerSteps(t, resource.TestStep{Config: sshRoot(config), Check: func(*terraform.State) error {
 		ctx := context.Background()
-		server, err := factories["kilatera"]()
+		server, err := Factories["kilatera"]()
 		if err != nil {
 			return err
 		}
@@ -863,7 +863,7 @@ func TestAccContainerTwoAppliesAtOnce(t *testing.T) {
 func containerAction(t *testing.T, first, stdin string, args ...string) error {
 	t.Helper()
 	path := "PATH=" + first + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	_, err := newRemote("", []string{"docker", "exec", "-i", "-e", path, os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(t.Context(), stdin, containerScript, args...)
+	_, err := ssh.New("", []string{"docker", "exec", "-i", "-e", path, os.Getenv("KILATERA_TEST_CONTAINER")}, false).Run(t.Context(), stdin, containerScript, args...)
 	return err
 }
 

@@ -117,6 +117,33 @@ Keep secrets out of the state:
 - The content of `kilatera_owl_file` and `kilatera_owl_stack`, and the `config` of `kilatera_owl_container`, **is** in the state. Do not put a secret there. Refer to a secret file.
 - Keep the state out of Git. `.gitignore` does that in this repository.
 
+Terraform stores the state, not this provider. For more than one person or computer, choose a [backend](https://developer.hashicorp.com/terraform/language/backend), such as S3:
+
+```hcl
+terraform {
+  backend "s3" {
+    bucket       = "my-terraform-state"
+    key          = "my-server/terraform.tfstate"
+    region       = "ap-southeast-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
+```
+
+For Google Cloud Storage, which locks by itself:
+
+```hcl
+terraform {
+  backend "gcs" {
+    bucket = "my-terraform-state"
+    prefix = "my-server"
+  }
+}
+```
+
+Turn on versions in the bucket, and give access only to who applies.
+
 ## Project Structure
 
 ```text
@@ -125,8 +152,11 @@ terraform-provider-kilatera/
 ├── .github/              # tests, the release of a tag, updates of libraries, templates
 ├── docs/                 # written by make docs, never by hand
 ├── examples/             # examples that go into docs/
-├── internal/provider/    # the provider: a file per resource, and its tests
-│   └── scripts/          # longer scripts that run on the server
+├── internal/
+│   ├── adapter/ssh/      # how the provider talks to a server: the connection, and safe writing of files
+│   ├── owl/              # the resources kilatera_owl_*: a file for each, its tests, and scripts for the server
+│   ├── provider/         # the settings of the provider, and its list of resources
+│   └── utils/            # checks of settings that any resource can use
 ├── templates/            # pages of docs/, with the group of each resource
 ├── tests/                # starts a server in a container and tests on it, and installs the packages
 └── main.go

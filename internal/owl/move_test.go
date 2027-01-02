@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -68,7 +68,7 @@ func moveSteps(t *testing.T, config, lookAt string, count int) []resource.TestSt
 			return nil
 		}},
 		{
-			ProtoV6ProviderFactories: factories, Config: own(t, config+movedBlocks(config)),
+			ProtoV6ProviderFactories: Factories, Config: own(t, config+movedBlocks(config)),
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{onlyMoves(count)}},
 			Check: func(s *terraform.State) error {
 				if now := on(t, lookAt); now != before {
@@ -81,7 +81,7 @@ func moveSteps(t *testing.T, config, lookAt string, count int) []resource.TestSt
 			},
 		},
 		// The moved blocks can go afterwards.
-		{ProtoV6ProviderFactories: factories, Config: own(t, config), PlanOnly: true},
+		{ProtoV6ProviderFactories: Factories, Config: own(t, config), PlanOnly: true},
 	}
 }
 
@@ -117,7 +117,7 @@ moved {
 	resource.Test(t, resource.TestCase{
 		Steps: []resource.TestStep{
 			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_secret" "f" { path = "/srv/f" }`))},
-			{ProtoV6ProviderFactories: factories, Config: own(t, config), ExpectError: regexp.MustCompile(`Unable\s+to\s+Move\s+Resource\s+State`)},
+			{ProtoV6ProviderFactories: Factories, Config: own(t, config), ExpectError: regexp.MustCompile(`Unable\s+to\s+Move\s+Resource\s+State`)},
 			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_secret" "f" { path = "/srv/f" }`))},
 		},
 	})

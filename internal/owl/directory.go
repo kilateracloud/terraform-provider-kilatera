@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 type directoryResource struct{ client }
@@ -35,7 +37,7 @@ func (r *directoryResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 }
 
 func (r *directoryResource) apply(ctx context.Context, m directoryModel, diags *diag.Diagnostics) {
-	_, err := r.remote.run(ctx, "", inParent+`there=$1
+	_, err := r.remote.Run(ctx, "", ssh.InParent+`there=$1
 while [ ! -d "$there" ]; do there=$(dirname "$there"); done
 cd "$there"
 [ "$(pwd -P)" = "$there" ] || refuse_link "$1"
@@ -80,19 +82,19 @@ func (r *directoryResource) Read(ctx context.Context, req resource.ReadRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	info, err := r.remote.stat(ctx, m.Path.ValueString())
-	if errors.Is(err, errMissing) {
+	info, err := r.remote.Stat(ctx, m.Path.ValueString())
+	if errors.Is(err, ssh.ErrMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
-	if err == nil && info.kind != "directory" {
+	if err == nil && info.Kind != "directory" {
 		err = errors.New("it is not a folder")
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Could not read the folder "+m.Path.ValueString(), err.Error())
 		return
 	}
-	m.Owner, m.Mode = types.StringValue(info.owner), types.StringValue(info.mode)
+	m.Owner, m.Mode = types.StringValue(info.Owner), types.StringValue(info.Mode)
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 }
 
@@ -102,7 +104,7 @@ func (r *directoryResource) Delete(ctx context.Context, req resource.DeleteReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	out, err := r.remote.run(ctx, "", inParent+`[ -d "$1" ] || exit 0
+	out, err := r.remote.Run(ctx, "", ssh.InParent+`[ -d "$1" ] || exit 0
 enter_parent "$1"
 if [ -n "$(ls -A "$name")" ]; then echo kept; else rmdir "$name"; fi`, m.Path.ValueString())
 	if err != nil {

@@ -1,4 +1,4 @@
-package provider
+package owl
 
 import (
 	"context"
@@ -13,17 +13,19 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 func TestDockerRootlessPlanWarnsBeforePurge(t *testing.T) {
 	ctx := context.Background()
-	r := &dockerRootlessResource{}
+	r := &runtimeResource{}
 	var s fwresource.SchemaResponse
 	r.Schema(ctx, fwresource.SchemaRequest{}, &s)
 	raw := func(user string, purge bool) tftypes.Value {
 		state := tfsdk.State{Schema: s.Schema, Raw: tftypes.NewValue(s.Schema.Type().TerraformType(ctx), nil)}
 		if user != "" {
-			if d := state.Set(ctx, dockerRootlessModel{User: types.StringValue(user), PurgeOnDestroy: types.BoolValue(purge)}); d.HasError() {
+			if d := state.Set(ctx, runtimeModel{User: types.StringValue(user), PurgeOnDestroy: types.BoolValue(purge)}); d.HasError() {
 				t.Fatal(d)
 			}
 		}
@@ -197,16 +199,16 @@ func (s *fakeServer) mount(name string) string {
 }
 
 func (s *fakeServer) run(script string, args ...string) error {
-	r := newRemote("", []string{"env", "-i", "LEAK=leaked", "PATH=" + s.path("bin")}, false)
-	_, err := r.run(context.Background(), "", serverPaths.ReplaceAllString(script, "${1}"+s.root+"/${2}/"), args...)
+	r := ssh.New("", []string{"env", "-i", "LEAK=leaked", "PATH=" + s.path("bin")}, false)
+	_, err := r.Run(context.Background(), "", serverPaths.ReplaceAllString(script, "${1}"+s.root+"/${2}/"), args...)
 	return err
 }
 
 func (s *fakeServer) apply() error {
-	return s.run(dockerRootlessScript, "apps", "infinity", "infinity", "false", "true")
+	return s.run(runtimeScript, "apps", "infinity", "infinity", "false", "true")
 }
 
-func (s *fakeServer) purge() error { return s.run(dockerRootlessDestroyScript, "apps", "true") }
+func (s *fakeServer) purge() error { return s.run(runtimeDestroyScript, "apps", "true") }
 
 func (s *fakeServer) must(err error) {
 	s.t.Helper()
@@ -239,7 +241,7 @@ func TestPurgeScriptFinishesWithoutPackages(t *testing.T) {
 func TestDestroyScriptWithoutPurgeNeedsSetuptool(t *testing.T) {
 	s := newFakeServer(t)
 	s.remove("bin/dockerd-rootless-setuptool.sh")
-	if err := s.run(dockerRootlessDestroyScript, "apps", "false"); err == nil {
+	if err := s.run(runtimeDestroyScript, "apps", "false"); err == nil {
 		t.Fatal("a destroy without purge passed, but nothing stopped the daemon")
 	}
 }
@@ -307,7 +309,7 @@ func TestPurgeScriptRefusesUbuntuDocker(t *testing.T) {
 func TestDestroyScriptClearsEnvironment(t *testing.T) {
 	for _, purge := range []string{"true", "false"} {
 		s := newFakeServer(t)
-		s.must(s.run(dockerRootlessDestroyScript, "apps", purge))
+		s.must(s.run(runtimeDestroyScript, "apps", purge))
 		if got := s.read("fake/setuptool"); got != "clean uninstall --force" {
 			t.Fatalf("purge %s: got %q", purge, got)
 		}

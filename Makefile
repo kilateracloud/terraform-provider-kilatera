@@ -15,7 +15,7 @@ lint: scan ## Check the code, without a server
 
 scan: scan-config ## Check the shell scripts, and look for secrets
 	gitleaks git --log-opts="--all --full-history --diff-merges=first-parent --text" --redact --ignore-gitleaks-allow --no-banner --log-level warn --report-format template --report-template .github/gitleaks.tmpl --report-path - .
-	shellcheck --norc .githooks/pre-commit tests/*.sh internal/provider/scripts/*.sh
+	shellcheck --norc .githooks/pre-commit tests/*.sh internal/owl/scripts/*.sh
 
 scan-config:
 	@files="$$(git ls-files --cached --others --exclude-standard)" || exit 1; \
