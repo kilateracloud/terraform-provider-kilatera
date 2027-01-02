@@ -56,13 +56,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [provider, container-1, container-2, rootless, rootless-purge, rootless-stack, rootless-stack-hang]
+        part: [provider, container-1, container-2, container-3, rootless, rootless-purge, rootless-stack, rootless-stack-hang]
         # A pull request runs one Ubuntu; main and a release run both.
         ubuntu: ${{ fromJSON(github.event_name == 'pull_request' && '["26.04"]' || '["26.04", "24.04"]') }}
         exclude:
           - { part: provider, ubuntu: "24.04" }
           - { part: container-1, ubuntu: "24.04" }
           - { part: container-2, ubuntu: "24.04" }
+          - { part: container-3, ubuntu: "24.04" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
