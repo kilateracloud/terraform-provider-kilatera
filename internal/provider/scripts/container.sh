@@ -345,7 +345,7 @@ turn_away() {
   pid=$(d container inspect --format '{{.State.Pid}}' "$1")
   [ "$pid" -gt 0 ] || return 0
   # The open file stays the same network when the container stops and another program gets its number.
-  exec 8< "/proc/$pid/ns/net"
+  command exec 8< "/proc/$pid/ns/net" || return 0
   [ "$(d container inspect --format '{{.State.Pid}}' "$1")" = "$pid" ] || return 0
   # The network of the server or of another container is not ours: a rule there would cut off the server itself.
   case $(d container inspect --format '{{.HostConfig.NetworkMode}}' "$1") in host | container:*) return 0 ;; esac

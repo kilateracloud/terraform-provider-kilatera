@@ -829,17 +829,13 @@ func TestAccContainerReplacementWarns(t *testing.T) {
 func TestAccContainerTwoAppliesAtOnce(t *testing.T) {
 	containerServer(t)
 	image := os.Getenv("KILATERA_TEST_IMAGE")
-	script := func(stdin string, args ...string) error {
-		_, err := newRemote("", []string{"docker", "exec", "-i", os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(t.Context(), stdin, containerScript, args...)
-		return err
-	}
 	prepare := func(token, text string) {
-		if err := script("folder 0 /srv/web/conf.d\nfile 0 site.conf "+encode(text)+"\n", "prepare", "web", token, image); err != nil {
+		if err := containerAction(t, "/usr/bin", "folder 0 /srv/web/conf.d\nfile 0 site.conf "+encode(text)+"\n", "prepare", "web", token, image); err != nil {
 			t.Fatal(err)
 		}
 	}
 	replace := func(token string) error {
-		return script("", "replace", "web", token, "", "first", "60", "", "", "", "--network", "front", image)
+		return containerAction(t, "/usr/bin", "", "replace", "web", token, "", "first", "60", "", "", "", "--network", "front", image)
 	}
 	prepare("first", "# one")
 	prepare("second", "# two")
@@ -854,5 +850,37 @@ func TestAccContainerTwoAppliesAtOnce(t *testing.T) {
 	}
 	if got := on(t, "cat /srv/web/conf.d/site.conf"); got != "# two" {
 		t.Errorf("files: %s", got)
+	}
+	prepare("third", "# three")
+	prepare("fourth", "# four")
+	err := containerAction(t, "/usr/bin", "", "reload", "web", "third", containerID(t, "web"), "0", "true")
+	if got := on(t, "cat /srv/web/conf.d/site.conf"); err == nil || !strings.Contains(err.Error(), "Another apply") || got != "# two" {
+		t.Errorf("a reload of the third apply: %v, files: %s", err, got)
+	}
+}
+
+// containerAction runs one action of the script, with the programs of first before the others.
+func containerAction(t *testing.T, first, stdin string, args ...string) error {
+	t.Helper()
+	path := "PATH=" + first + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	_, err := newRemote("", []string{"docker", "exec", "-i", "-e", path, os.Getenv("KILATERA_TEST_CONTAINER")}, false).run(t.Context(), stdin, containerScript, args...)
+	return err
+}
+
+func TestAccContainerOldOneStopsItself(t *testing.T) {
+	containerServer(t)
+	image := os.Getenv("KILATERA_TEST_IMAGE")
+	on(t, `docker run -d --name web --network front `+image+` > /dev/null; mkdir -p /srv/source
+real=$(command -v docker)
+printf '#!/bin/sh\ncase "$*" in *State.Pid*) echo 4194304 ;; *) exec %s "$@" ;; esac\n' "$real" > /srv/source/docker; chmod +x /srv/source/docker`)
+	old := containerID(t, "web")
+	if err := containerAction(t, "/usr/bin", "", "prepare", "web", "token", image); err != nil {
+		t.Fatal(err)
+	}
+	if err := containerAction(t, "/srv/source", "", "replace", "web", "token", old, "beside", "60", "", "", "", "--network", "front", image); err != nil {
+		t.Error(err)
+	}
+	if got := on(t, "docker ps -a --format '{{.Names}}' | sort | tr '\n' ' '"); got != "client web" || containerID(t, "web") == old {
+		t.Errorf("left: %s", got)
 	}
 }

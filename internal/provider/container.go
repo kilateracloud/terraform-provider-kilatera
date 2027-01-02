@@ -132,7 +132,7 @@ Destroying it removes the container and the files of ` + "`config`" + `, and a f
 
 **An import** does not read ` + "`command`" + `, because a command can have a secret in it: the plan shows only that the container has another one. The names of its environment values show, and not the values. The command of its health check does go in the state. So do not import a container with a password or token in its health check. If the state ever had a secret, such as one that was imported before, replace the secret: older copies of the state still have it.
 
-It also does not show a fixed MAC address, and the limits of a disk in bytes or operations. A plan that replaces the container warns about ulimits, another runtime, and swap without a limit.
+A fixed MAC address shows only when Docker tells it apart, which current versions do not. An import also does not show the limits of a disk in bytes or operations. A plan that replaces the container warns about ulimits, another runtime, and swap without a limit.
 
 **When a new container is not healthy**, the error has the last 15 lines of its log. Terraform and CI show them, so a program must not write a secret to its log.
 
