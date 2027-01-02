@@ -1,6 +1,6 @@
 # Contributing
 
-Provider code and its tests go in `internal/provider/`, and checks of the Postgres module go in `tests/run.sh`. See the [README](README.md#project-structure) for the project structure and [CONSTRAINTS.md](CONSTRAINTS.md) for the quality bar.
+The resources and their tests go in `internal/owl/`, and `tests/run.sh` starts the server for them. See the [README](README.md#project-structure) for the project structure and [CONSTRAINTS.md](CONSTRAINTS.md) for the quality bar.
 
 Open a GitHub issue for a bug or an idea before a large change. Report a security problem as [SECURITY.md](SECURITY.md) says. Never put a password, a key or the address of a server in an issue.
 
@@ -51,14 +51,14 @@ After two failed attempts at the same problem, it stops and explains what it tri
 8. The owner squash merges it. Then remove your own branch and worktree, and nobody else's.
 
 - One change per pull request.
-- Start the title with a verb and say what changes, such as `Add the kilatera_docker_rootless resource`.
+- Start the title with a verb and say what changes, such as `Add the kilatera_owl_runtime resource`.
 - Docs, comments, formatting and a refactor that keeps the behavior need no new test.
-- `make docs` writes `docs/` from the descriptions in the code and from `examples/`. Never edit `docs/` by hand.
+- `make docs` writes `docs/` from the descriptions in the code, `examples/` and `templates/`. A template puts each page in the group of its service. Never edit `docs/` by hand.
 - `make test` starts servers in containers and removes them. The rootless parts download packages from the internet.
 - `make scan` and the pre-commit hook refuse a file that can hide a problem from them, such as `.gitleaksignore`, `.shellcheckrc` or `.gitattributes`.
-- `make semgrep` and `make trivy` need Docker. CI runs Semgrep on each pull request, and Trivy once a week and when the images of the Postgres module change. A red Trivy does not block a merge, so look at it.
+- `make semgrep` needs Docker. CI runs it on each pull request.
 - If Semgrep is wrong, put `nosemgrep: <rule> -- <reason>` in a comment on that line.
-- To run one part, use `make test-<part>`: `provider`, `postgres`, `rootless`, `rootless-purge`, `rootless-stack`, `rootless-stack-hang` or `rootless-postgres`.
+- To run one part, use `make test-<part>`: `provider`, `container`, `rootless`, `rootless-purge`, `rootless-stack` or `rootless-stack-hang`. CI runs `container` in three parts, `container-1` to `container-3`.
 - The rootless parts use Ubuntu 26.04. After a merge and before a release, CI also runs them on 24.04. To do that yourself, use `UBUNTU=24.04 make test-rootless`.
 
 Branch names, in lowercase with hyphens ([Conventional Branch](https://conventionalbranch.org/#branch-naming-prefixes)):
@@ -70,10 +70,10 @@ Branch names, in lowercase with hyphens ([Conventional Branch](https://conventio
 
 ### Add a resource
 
-1. Write the first test in `internal/provider/<name>_test.go`. It fails, because Terraform does not know the resource.
-2. Add `internal/provider/<name>.go`, and list it in `provider.go`. Start from a resource that exists, such as `directory.go`.
+1. Write the first test in `internal/owl/<name>_test.go`. It fails, because Terraform does not know the resource.
+2. Add `internal/owl/<name>.go`, and list it in `owl.go`. Start from a resource that exists, such as `directory.go`.
 3. Continue test by test: make it, refuse wrong input, repair a change made by hand, destroy it.
-4. Add `examples/resources/kilatera_<name>/resource.tf`. Add `import.sh` if the resource supports import.
+4. Add `examples/resources/kilatera_<service>_<name>/resource.tf`. Add `import.sh` if the resource supports import.
 5. Run `make docs`, and add a line to [CHANGELOG.md](CHANGELOG.md).
 
 ## Fixing Production
@@ -84,7 +84,7 @@ Branch names, in lowercase with hyphens ([Conventional Branch](https://conventio
 ## Tags
 
 - Only the owner pushes tags. Never move or reuse one.
-- `v<major>.<minor>.<patch>`: runs all the checks, waits for the approval of the owner, then builds and signs the provider. The release refuses a commit that is not on `main`. It also pins the Postgres module. See [Deployment](README.md#deployment).
+- `v<major>.<minor>.<patch>`: runs all the checks, waits for the approval of the owner, then builds and signs the provider. The release refuses a commit that is not on `main`. See [Deployment](README.md#deployment).
 
 ## Local Hooks
 

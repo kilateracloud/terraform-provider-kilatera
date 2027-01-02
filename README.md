@@ -1,6 +1,6 @@
 # terraform-provider-kilatera
 
-This Terraform provider manages what is on your own Linux servers: folders, files, passwords, certificates, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
+This Terraform provider manages what is on your own Linux servers: folders, files, secrets, certificates, containers, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
 
 Status: early. A version 0.x can change in a way that breaks your configuration. Read the [changelog](CHANGELOG.md) before you raise the version.
 
@@ -8,21 +8,31 @@ Docs: [Contributing](CONTRIBUTING.md) · [Constraints](CONSTRAINTS.md) · [Resou
 
 ## Overview
 
-- [`kilatera_directory`](docs/resources/directory.md): a folder with an owner and permissions.
-- [`kilatera_file`](docs/resources/file.md): a file with content from Terraform.
-- [`kilatera_password`](docs/resources/password.md): a random password, made on the server.
-- [`kilatera_certificate`](docs/resources/certificate.md): a private key and a self-signed certificate, made on the server.
-- [`kilatera_compose_stack`](docs/resources/compose_stack.md): a Docker Compose stack that is started and healthy.
-- [`kilatera_docker_rootless`](docs/resources/docker_rootless.md): rootless Docker on Ubuntu, for a user of its own without sudo.
-- [`kilatera_path`](docs/data-sources/path.md) (data source): what is at a path on the server.
-- [`modules/postgres`](modules/postgres/README.md): Postgres 17 with a database for each product, dumps and encrypted copies.
+| Part | Answers | Example |
+|---|---|---|
+| Provider | Which server? | `provider "kilatera"` with a `host` |
+| Resource | Which one thing on it? | `kilatera_owl_container` |
+| Module | Which ready solution? | [`sql_postgres`](https://github.com/kilateracloud/terraform-kilatera-modules): Postgres with backups |
+
+Start with a [module](https://github.com/kilateracloud/terraform-kilatera-modules). Use the resources for what no module does.
+
+OWL, the Owner-managed Workload Layer, manages containers, files and secrets on your own machines, over SSH. Its names are `kilatera_owl_<thing>`. Until version 0.2.0 the names had no `owl`, such as `kilatera_file`. The [changelog](CHANGELOG.md#030) says how to move.
+
+- [`kilatera_owl_directory`](docs/resources/owl_directory.md): a folder with an owner and permissions.
+- [`kilatera_owl_file`](docs/resources/owl_file.md): a file with content from Terraform.
+- [`kilatera_owl_secret`](docs/resources/owl_secret.md): a file with a secret: one that you give, such as a token, or one that the server generates.
+- [`kilatera_owl_certificate`](docs/resources/owl_certificate.md): a private key and a self-signed certificate, made on the server.
+- [`kilatera_owl_container`](docs/resources/owl_container.md): a container without Compose, with its config files. It can change without an outage.
+- [`kilatera_owl_stack`](docs/resources/owl_stack.md): a Docker Compose stack that is started and healthy.
+- [`kilatera_owl_runtime`](docs/resources/owl_runtime.md): rootless Docker on Ubuntu, for a user of its own without sudo.
+- [`kilatera_owl_path`](docs/data-sources/owl_path.md) (data source): what is at a path on the server.
 
 How it behaves:
 
-- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_docker_rootless`, which is off by default.
+- **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_owl_runtime`, which is off by default.
 - **A plan reads the server.** It shows what somebody changed by hand.
-- **Docker runs as root or rootless.** `docker_host` of a stack and `rootless` of the Postgres module take the daemon of `kilatera_docker_rootless`.
-- **A path through a symbolic link is refused** for a folder, a file, a password and a certificate.
+- **Docker runs as root or rootless.** `docker_host` of a stack takes the daemon of `kilatera_owl_runtime`.
+- **A path through a symbolic link is refused** for a folder, a file, a generated secret, a certificate and the config of a container.
 - **Not here:** other users, SSH settings, firewalls, other packages, and the API of a cloud.
 
 ## Prerequisites
@@ -32,8 +42,9 @@ On the server:
 - `sh` and the usual Linux commands, such as `stat`, `readlink` and `timeout`.
 - A login over SSH with a key: root, or a user with passwordless sudo and `sudo = true` in the provider.
 - For a stack: Docker with the Compose plugin.
-- For `kilatera_certificate` and the module `postgres`: the `openssl` program.
-- For `kilatera_docker_rootless`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
+- For `kilatera_owl_container`: Docker, and the `flock` and `base64` programs. Ubuntu, Debian and Alpine have both programs. With `start_first`, also `nsenter` and `iptables`, so that no connection breaks.
+- For `kilatera_owl_certificate`: the `openssl` program.
+- For `kilatera_owl_runtime`: Ubuntu with systemd, and access to `download.docker.com`. The tests use Ubuntu 24.04 and 26.04.
 
 On your computer:
 
@@ -78,7 +89,7 @@ terraform {
   required_providers {
     kilatera = {
       source  = "kilateracloud/kilatera"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
   }
 }
@@ -89,12 +100,12 @@ provider "kilatera" {
   sudo = true
 }
 
-resource "kilatera_directory" "app" {
+resource "kilatera_owl_directory" "app" {
   path = "/srv/app"
 }
 
-resource "kilatera_password" "app" {
-  path = "${kilatera_directory.app.path}/password"
+resource "kilatera_owl_secret" "app" {
+  path = "${kilatera_owl_directory.app.path}/db_password"
 }
 ```
 
@@ -102,9 +113,36 @@ resource "kilatera_password" "app" {
 
 Keep secrets out of the state:
 
-- `kilatera_password` keeps only the path, the settings and a version in the state, never the password. `kilatera_certificate` does the same for its private key.
-- The content of `kilatera_file` and `kilatera_compose_stack` **is** in the state. Do not put a secret there. Refer to a secret file.
+- `kilatera_owl_secret` keeps only the path, the settings and a version in the state, never the secret. Give a secret through an `ephemeral` variable: Terraform writes other variables, and text in the configuration, into a saved plan. `kilatera_owl_certificate` keeps its private key out of the state too.
+- The content of `kilatera_owl_file` and `kilatera_owl_stack`, and the `config` of `kilatera_owl_container`, **is** in the state. Do not put a secret there. Refer to a secret file.
 - Keep the state out of Git. `.gitignore` does that in this repository.
+
+Terraform stores the state, not this provider. For more than one person or computer, choose a [backend](https://developer.hashicorp.com/terraform/language/backend), such as S3:
+
+```hcl
+terraform {
+  backend "s3" {
+    bucket       = "my-terraform-state"
+    key          = "my-server/terraform.tfstate"
+    region       = "ap-southeast-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
+```
+
+For Google Cloud Storage, which locks by itself:
+
+```hcl
+terraform {
+  backend "gcs" {
+    bucket = "my-terraform-state"
+    prefix = "my-server"
+  }
+}
+```
+
+Turn on versions in the bucket, and give access only to who applies.
 
 ## Project Structure
 
@@ -114,9 +152,12 @@ terraform-provider-kilatera/
 ├── .github/              # tests, the release of a tag, updates of libraries, templates
 ├── docs/                 # written by make docs, never by hand
 ├── examples/             # examples that go into docs/
-├── internal/provider/    # the provider: a file per resource, and its tests
-│   └── scripts/          # longer scripts that run on the server
-├── modules/postgres/     # Postgres with backups, made with this provider
+├── internal/
+│   ├── adapter/          # the outside: ssh/ runs scripts on a server, terraform/ checks the settings
+│   ├── owl/              # the resources kilatera_owl_*: a file for each, its tests, and server.go with what they need from a server
+│   ├── provider/         # the settings of the provider, and its list of resources
+│   └── utils/            # pure functions
+├── templates/            # pages of docs/, with the group of each resource
 ├── tests/                # starts a server in a container and tests on it, and installs the packages
 └── main.go
 ```
@@ -143,7 +184,5 @@ Before the first release:
 2. Save it in the secrets `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` of the environment `release`, not of the repository. Only a `v*` tag can use that environment, and the owner approves each run.
 3. Sign in at registry.terraform.io with GitHub, and add the public key.
 4. Publish this repository as a provider.
-
-A tag also pins the module: `git::https://github.com/kilateracloud/terraform-provider-kilatera.git//modules/postgres?ref=vX.Y.Z`.
 
 License: [MIT](LICENSE)

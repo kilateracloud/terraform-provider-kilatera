@@ -1,0 +1,20 @@
+version: "2"
+linters:
+  enable: [depguard]
+  settings:
+    depguard:
+      rules:
+        owl:
+          files: ["**/internal/owl/*.go", "!$test"]
+          deny:
+            - pkg: github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh
+              desc: use the server through the interface in server.go
+        adapter:
+          files: ["**/internal/adapter/**/*.go"]
+          deny:
+            - pkg: github.com/kilateracloud/terraform-provider-kilatera/internal/owl
+              desc: an adapter does not know the resources
+        utils:
+          files: ["**/internal/utils/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd]

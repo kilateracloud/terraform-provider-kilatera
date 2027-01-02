@@ -1,4 +1,4 @@
-.PHONY: help hooks fmt lint scan scan-config semgrep trivy vuln docs test
+.PHONY: help hooks fmt lint scan scan-config semgrep vuln docs test
 help: ## Show this list
 	@grep -E '^[a-z]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | expand -t 10
 
@@ -15,7 +15,7 @@ lint: scan ## Check the code, without a server
 
 scan: scan-config ## Check the shell scripts, and look for secrets
 	gitleaks git --log-opts="--all --full-history --diff-merges=first-parent --text" --redact --ignore-gitleaks-allow --no-banner --log-level warn --report-format template --report-template .github/gitleaks.tmpl --report-path - .
-	shellcheck --norc .githooks/pre-commit tests/*.sh modules/postgres/scripts/*.sh internal/provider/scripts/*.sh
+	shellcheck --norc .githooks/pre-commit tests/*.sh internal/owl/scripts/*.sh
 
 scan-config:
 	@files="$$(git ls-files --cached --others --exclude-standard)" || exit 1; \
@@ -26,9 +26,6 @@ scan-config:
 semgrep: ## Look for insecure code; needs Docker
 	tests/semgrep.sh
 
-trivy: ## Look for known security holes in the images; needs Docker
-	tests/trivy.sh
-
 vuln: ## Look for known security holes in the libraries
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
@@ -36,6 +33,6 @@ docs: ## Write docs/ from the code and examples/
 	go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs@v0.25.0 generate --provider-name kilatera
 
 test: ## Run every test on a server in a container; needs Docker
-	$(MAKE) -j3 test-provider test-postgres test-rootless test-rootless-purge test-rootless-stack test-rootless-stack-hang test-rootless-postgres
+	$(MAKE) -j3 test-provider test-container test-rootless test-rootless-purge test-rootless-stack test-rootless-stack-hang
 test-%:
 	tests/run.sh $*

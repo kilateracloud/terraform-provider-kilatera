@@ -32,5 +32,5 @@ EOF
 export TF_CLI_CONFIG_FILE="${work}/terraformrc"
 terraform -chdir="${work}" init
 schema="$(terraform -chdir="${work}" providers schema -json)"
-grep -q '"kilatera_docker_rootless"' <<< "${schema}"
+grep -q '"kilatera_owl_runtime"' <<< "${schema}"
 echo "Terraform installed and started version ${version}"
