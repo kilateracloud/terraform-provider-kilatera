@@ -1,6 +1,6 @@
 # Constraints: guardrails and guidelines
 
-This repository holds a Terraform provider that manages Linux servers over SSH. The checks run in `.github/workflows/test.yml` and on your computer.
+This repository holds a Terraform provider that manages Linux servers over SSH, and a Postgres module. The checks run in `.github/workflows/test.yml` and on your computer.
 
 ## Guardrails
 
@@ -21,7 +21,7 @@ This repository holds a Terraform provider that manages Linux servers over SSH. 
 **Code and dependencies**
 
 - **Use only the plugin libraries of HashiCorp and the Go standard library:** checked in review.
-- **Pin GitHub Actions to a commit:** checked in review.
+- **Pin GitHub Actions to a commit, and the default images of a module to a digest:** checked in review.
 
 **Test first (TDD)**
 
