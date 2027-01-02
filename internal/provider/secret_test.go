@@ -107,22 +107,46 @@ func TestAccSecret(t *testing.T) {
 	})
 }
 
-func TestAccSecretCutOff(t *testing.T) {
+func TestAccCutOff(t *testing.T) {
 	if os.Getenv("TF_ACC") == "" {
 		t.Skip("needs the server of tests/run.sh")
 	}
-	const script = `head -c 9 | docker exec -i "$0" "$@"`
-	on(t, "printf old > /srv/secret")
-	t.Cleanup(func() { on(t, "rm -f /srv/secret") })
-	cut := &secretResource{client{remote: newRemote("", []string{"sh", "-c", script, os.Getenv("KILATERA_TEST_CONTAINER")}, false)}}
-	m := secretModel{Path: types.StringValue("/srv/secret"), Owner: types.StringValue("0:0"), Mode: types.StringValue("0400")}
-	var diags diag.Diagnostics
-	cut.apply(t.Context(), &m, types.StringValue("my-token-that-is-long"), false, &diags)
-	if !diags.HasError() || strings.Contains(fmt.Sprint(diags), "my-to") {
-		t.Errorf("want an error without the secret, got %v", diags)
-	}
-	if got := on(t, "cat /srv/secret; ls -A /srv"); got != "oldsecret" {
-		t.Errorf("a part of the secret was written, or a file is left: %q", got)
+	for _, bytes := range []string{"1", "9"} {
+		cut := newRemote("", []string{"sh", "-c", `head -c "$1" | { shift; docker exec -i "$0" "$@"; }`, os.Getenv("KILATERA_TEST_CONTAINER"), bytes}, false)
+		for name, write := range map[string]func() error{
+			"secret": func() error {
+				m := secretModel{Path: types.StringValue("/srv/cut/compose.yml"), Owner: types.StringValue("0:0"), Mode: types.StringValue("0400")}
+				var diags diag.Diagnostics
+				(&secretResource{client{remote: cut}}).apply(t.Context(), &m, types.StringValue("my-token-that-is-long"), false, &diags)
+				if !diags.HasError() {
+					return nil
+				}
+				return fmt.Errorf("%v", diags)
+			},
+			"file": func() error {
+				return cut.writeFile(t.Context(), "/srv/cut/compose.yml", "my-token-that-is-long", "0:0", "0400")
+			},
+			"stack": func() error {
+				m := composeModel{Directory: types.StringValue("/srv/cut"), Content: types.StringValue("my-token-that-is-long"), WaitSeconds: types.Int64Value(5)}
+				var diags diag.Diagnostics
+				(&composeResource{client{remote: cut}}).apply(t.Context(), m, &diags)
+				if !diags.HasError() {
+					return nil
+				}
+				return fmt.Errorf("%v", diags)
+			},
+		} {
+			t.Run(name+" after "+bytes, func(t *testing.T) {
+				on(t, "mkdir /srv/cut; printf old > /srv/cut/compose.yml")
+				t.Cleanup(func() { on(t, "rm -r /srv/cut") })
+				if err := write(); err == nil || !strings.Contains(err.Error(), "the connection ended") || strings.Contains(err.Error(), "my-to") {
+					t.Errorf("want an error about the connection, without the content, got %v", err)
+				}
+				if got := on(t, "cat /srv/cut/compose.yml; ls -A /srv/cut"); got != "oldcompose.yml" {
+					t.Errorf("a part was written, or a file is left: %q", got)
+				}
+			})
+		}
 	}
 }
 
@@ -140,4 +164,25 @@ resource "kilatera_owl_secret" "s" {
 			ExpectError: regexp.MustCompile("must not be empty"),
 		}},
 	})
+}
+
+func TestAccSecretLinkedParent(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("needs the server of tests/run.sh")
+	}
+	on(t, "mkdir /root/victim; ln -s /root/victim /srv/link")
+	t.Cleanup(func() { on(t, "rm -r /root/victim /srv/link") })
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: sshRoot(`resource "kilatera_owl_secret" "s" {
+  path  = "/srv/link/secret"
+  value = "my-token"
+}`),
+			ExpectError: regexp.MustCompile(`symbolic\s+link`),
+		}},
+	})
+	if got := on(t, "ls -A /root/victim"); got != "" {
+		t.Errorf("written behind the link: %q", got)
+	}
 }

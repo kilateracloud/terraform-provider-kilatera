@@ -99,7 +99,7 @@ func (r *composeResource) apply(ctx context.Context, m composeModel, diags *diag
 	// The pull comes on top of the wait.
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+20*time.Minute)
 	defer cancel()
-	_, err := r.remote.run(ctx, m.Content.ValueString(), onDaemon+`cd "$1"
+	_, err := r.remote.run(ctx, sized(m.Content.ValueString()), onDaemon+receive+`cd "$1"
 if [ -n "$uid" ] && ! only_root_can_write "$1"; then
   echo "For a rootless daemon, $1 and the folders above it must belong to root, without write access for others or a symbolic link in the path." >&2
   exit 1
@@ -109,7 +109,9 @@ umask 022
 new=.compose.new.yml
 rm -f "$new"
 trap 'rm -f "$new"' EXIT
-cat > "$new"
+exec 3> "$new"
+receive
+exec 3>&-
 on_daemon 60 docker compose -f "$new" config --quiet
 mv -fT "$new" compose.yml
 on_daemon "$4" docker compose --progress quiet up --detach --remove-orphans --quiet-pull --wait --wait-timeout "$3" < /dev/null ||

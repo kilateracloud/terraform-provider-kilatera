@@ -101,8 +101,15 @@ const removeFile = inParent + `[ -d "$(dirname "$1")" ] || exit 0
 enter_parent "$1"
 rm -f "$name"`
 
+const receive = `receive() {
+  read -r size || size=-1
+  cat >&3
+  [ "$(wc -c < /proc/self/fd/3)" -eq "$size" ] || { echo "the connection ended before everything arrived" >&2; exit 1; }
+}
+`
+
 // The owner of a folder can swap a file in it for a link, so only the opened file (number 3) is safe to change.
-const openNew = inParent + `check_opened() { [ "$(readlink /proc/self/fd/3)" = "$1" ] || refuse_link "$1"; }
+const openNew = inParent + receive + `check_opened() { [ -f /proc/self/fd/3 ] && [ "$(readlink /proc/self/fd/3)" = "$1" ] || refuse_link "$1"; }
 open_new() {
   enter_parent "$1"
   umask 077
@@ -115,11 +122,14 @@ open_new() {
 }
 `
 
+// sized gives receive the number of bytes first, so it does not take a part for the whole.
+func sized(content string) string { return fmt.Sprintf("%d\n%s", len(content), content) }
+
 // writeFile replaces a file in one step, so a reader never sees half of it.
 func (r *remote) writeFile(ctx context.Context, path, content, owner, mode string) error {
-	_, err := r.run(ctx, content, openNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
+	_, err := r.run(ctx, sized(content), openNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
 open_new "$1"
-cat >&3
+receive
 chown "$2" /proc/self/fd/3
 chmod "$3" /proc/self/fd/3
 mv -fT "$new" "$name"`, path, owner, mode)

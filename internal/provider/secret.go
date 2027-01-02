@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -95,16 +94,14 @@ if [ -f /proc/self/fd/3 ] && [ "$(readlink /proc/self/fd/3)" = "$1" ] && cmp -s 
 func (r *secretResource) apply(ctx context.Context, m *secretModel, value types.String, renew bool, diags *diag.Diagnostics) {
 	what, stdin := "keep", ""
 	if !value.IsNull() {
-		what, stdin = "given", fmt.Sprintf("%d\n%s", len(value.ValueString()), value.ValueString())
+		what, stdin = "given", sized(value.ValueString())
 	} else if renew {
 		what = "renew"
 	}
 	_, err := r.remote.run(ctx, stdin, openNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
 if [ "$4" = given ]; then
   open_new "$1"
-  read -r size
-  cat >&3
-  [ "$(wc -c < /proc/self/fd/3)" -eq "$size" ] || { echo "the connection ended before the whole secret arrived" >&2; exit 1; }
+  receive
   if [ -f "$1" ] && ( exec 4< "$1"; [ -f /proc/self/fd/4 ] && [ "$(readlink /proc/self/fd/4)" = "$1" ] && cmp -s /proc/self/fd/3 /proc/self/fd/4 ); then
     rm -f "$new"
     new=
