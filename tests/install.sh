@@ -9,7 +9,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 packages="${work}/registry.terraform.io/kilateracloud/kilatera"
 mkdir -p "${packages}"
-cp dist/terraform-provider-kilatera_linux_*.zip "${packages}/"
+cp dist/terraform-provider-kilatera_*.zip "${packages}/"
 
 cat > "${work}/terraformrc" <<EOF
 provider_installation {
