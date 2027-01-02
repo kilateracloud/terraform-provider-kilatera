@@ -4,6 +4,7 @@
 
 - Resource `kilatera_owl_container`: a container without Docker Compose, so no file on the server has its settings. It writes the config files of the container, tests them before they reach it, and loads them without a restart. With `start_first`, a new container starts next to the old one, and takes over when it is healthy. When something fails, the old container and files come back. A container that Compose or a person made can be imported
 - Each resource and data source starts with `kilatera_owl_`, for OWL, the Owner-managed Workload Layer: what runs on your own machines. The table below has the old and new names. The provider, its settings, the behavior and what is on a server stay the same
+- `kilatera_owl_secret`, the new name of `kilatera_password`, also stores a secret that you give in `value`, such as a token. It is not in the state, and not in a saved plan when it comes from an `ephemeral` variable
 - The module `postgres` is not in this repository any more. It is the module [`sql_postgres`](https://registry.terraform.io/modules/kilateracloud/modules/kilatera/latest/submodules/sql_postgres) of [terraform-kilatera-modules](https://github.com/kilateracloud/terraform-kilatera-modules). The module of 0.2.0 does not work with this version of the provider
 
 To move a configuration from 0.2.0:
@@ -17,7 +18,7 @@ To move a configuration from 0.2.0:
    | `kilatera_directory` | `kilatera_owl_directory` |
    | `kilatera_file` | `kilatera_owl_file` |
    | `kilatera_path` (data source) | `kilatera_owl_path` |
-   | `kilatera_password` | `kilatera_owl_password` |
+   | `kilatera_password` | `kilatera_owl_secret` |
    | `kilatera_certificate` | `kilatera_owl_certificate` |
    | `kilatera_compose_stack` | `kilatera_owl_stack` |
    | `kilatera_docker_rootless` | `kilatera_owl_runtime` |

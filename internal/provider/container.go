@@ -115,7 +115,7 @@ func (r *containerResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 	resp.Schema = schema.Schema{
 		MarkdownDescription: `A container on the Docker daemon of the login, without Docker Compose. Its settings are only in Terraform: no file on the server has them.
 
-Each container gets ` + "`no-new-privileges`" + `, and logs of at most 3 files of 10 MB. This resource has no setting for a published port, a privileged container or environment values. Put a secret in a file with ` + "`kilatera_owl_password`" + ` and mount it. The text of ` + "`config`" + ` is in the state, so never put a secret there.
+Each container gets ` + "`no-new-privileges`" + `, and logs of at most 3 files of 10 MB. This resource has no setting for a published port, a privileged container or environment values. Put a secret in a file with ` + "`kilatera_owl_secret`" + ` and mount it. The text of ` + "`config`" + ` is in the state, so never put a secret there.
 
 What an apply does:
 

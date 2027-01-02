@@ -61,7 +61,7 @@ resource "kilatera_owl_file" "f" {
   content = %q
   mode    = "0640"
 }
-resource "kilatera_owl_password" "p" {
+resource "kilatera_owl_secret" "p" {
   path     = "${kilatera_owl_directory.d.path}/p"
   rotation = %q
 }
@@ -158,10 +158,14 @@ func TestAccLinks(t *testing.T) {
   path  = "${kilatera_owl_directory.d.path}/x"
   owner = "1000:1000"
 }`, "rmdir /srv/theirs/x; ln -s /root/victim /srv/theirs/x", true},
-		{"password", `resource "kilatera_owl_password" "x" { path = "${kilatera_owl_directory.d.path}/x" }`, "ln -sf /root/victim/f /srv/theirs/x", true},
+		{"generated secret", `resource "kilatera_owl_secret" "x" { path = "${kilatera_owl_directory.d.path}/x" }`, "ln -sf /root/victim/f /srv/theirs/x", true},
 		{"file", `resource "kilatera_owl_file" "x" {
   path    = "${kilatera_owl_directory.d.path}/x"
   content = "text"
+}`, "ln -sf /root/victim/f /srv/theirs/x", false},
+		{"given secret", `resource "kilatera_owl_secret" "x" {
+  path  = "${kilatera_owl_directory.d.path}/x"
+  value = "text"
 }`, "ln -sf /root/victim/f /srv/theirs/x", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -202,11 +206,15 @@ func TestAccLinkedParent(t *testing.T) {
 resource "kilatera_owl_directory" "sub" { path = "${kilatera_owl_directory.d.path}/sub" }
 `
 	for name, config := range map[string]string{
-		"folder":   `resource "kilatera_owl_directory" "x" { path = "${kilatera_owl_directory.sub.path}/folder" }`,
-		"password": `resource "kilatera_owl_password" "x" { path = "${kilatera_owl_directory.sub.path}/file" }`,
+		"folder":           `resource "kilatera_owl_directory" "x" { path = "${kilatera_owl_directory.sub.path}/folder" }`,
+		"generated secret": `resource "kilatera_owl_secret" "x" { path = "${kilatera_owl_directory.sub.path}/file" }`,
 		"file": `resource "kilatera_owl_file" "x" {
   path    = "${kilatera_owl_directory.sub.path}/file"
   content = "text"
+}`,
+		"given secret": `resource "kilatera_owl_secret" "x" {
+  path  = "${kilatera_owl_directory.sub.path}/file"
+  value = "text"
 }`,
 	} {
 		t.Run(name, func(t *testing.T) {

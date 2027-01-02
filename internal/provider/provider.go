@@ -31,7 +31,7 @@ func (p *kilateraProvider) Metadata(_ context.Context, _ provider.MetadataReques
 
 func (p *kilateraProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages folders, files, passwords, certificates, containers, Docker Compose stacks and rootless Docker on your own Linux server, over the ssh command of this computer. These resources are OWL, the Owner-managed Workload Layer.",
+		Description: "Manages folders, files, secrets, certificates, containers, Docker Compose stacks and rootless Docker on your own Linux server, over the ssh command of this computer. These resources are OWL, the Owner-managed Workload Layer.",
 		Attributes: map[string]schema.Attribute{
 			"host": schema.StringAttribute{
 				Optional:    true,
@@ -81,7 +81,7 @@ func (p *kilateraProvider) Resources(context.Context) []func() resource.Resource
 	return []func() resource.Resource{
 		func() resource.Resource { return &directoryResource{} },
 		func() resource.Resource { return &fileResource{} },
-		func() resource.Resource { return &passwordResource{} },
+		func() resource.Resource { return &secretResource{} },
 		func() resource.Resource { return &certificateResource{} },
 		func() resource.Resource { return &composeResource{} },
 		func() resource.Resource { return &containerResource{} },

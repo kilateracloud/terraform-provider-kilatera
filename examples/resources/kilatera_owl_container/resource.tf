@@ -28,7 +28,7 @@ resource "kilatera_owl_container" "app" {
 
   mounts = {
     "/data"                 = { source = "/srv/app/data", read_only = false }
-    "/run/secrets/password" = { source = kilatera_owl_password.app.path }
+    "/run/secrets/password" = { source = kilatera_owl_secret.app.path }
   }
   read_only = true
   cap_drop  = ["ALL"]

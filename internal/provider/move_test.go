@@ -15,7 +15,7 @@ import (
 // released is the last version with the old names.
 var released = map[string]resource.ExternalProvider{"kilatera": {Source: "kilateracloud/kilatera", VersionConstraint: "0.2.0"}}
 
-var oldNames = strings.NewReplacer("kilatera_owl_stack", "kilatera_compose_stack", "kilatera_owl_runtime", "kilatera_docker_rootless", "kilatera_owl_", "kilatera_")
+var oldNames = strings.NewReplacer("kilatera_owl_stack", "kilatera_compose_stack", "kilatera_owl_runtime", "kilatera_docker_rootless", "kilatera_owl_secret", "kilatera_password", "kilatera_owl_", "kilatera_")
 
 var oldName = regexp.MustCompile(`kilatera_(directory|file|password|certificate|compose_stack|docker_rootless)\b`)
 
@@ -116,9 +116,9 @@ moved {
 `)
 	resource.Test(t, resource.TestCase{
 		Steps: []resource.TestStep{
-			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_password" "f" { path = "/srv/f" }`))},
+			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_secret" "f" { path = "/srv/f" }`))},
 			{ProtoV6ProviderFactories: factories, Config: own(t, config), ExpectError: regexp.MustCompile(`Unable\s+to\s+Move\s+Resource\s+State`)},
-			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_password" "f" { path = "/srv/f" }`))},
+			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_secret" "f" { path = "/srv/f" }`))},
 		},
 	})
 }

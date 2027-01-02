@@ -37,7 +37,7 @@ func (r *fileResource) MoveState(ctx context.Context) []resource.StateMover {
 	return fromOldName(ctx, r, "kilatera_file")
 }
 
-func (r *passwordResource) MoveState(ctx context.Context) []resource.StateMover {
+func (r *secretResource) MoveState(ctx context.Context) []resource.StateMover {
 	return fromOldName(ctx, r, "kilatera_password")
 }
 

@@ -3,12 +3,12 @@
 page_title: "kilatera_owl_file Resource - kilatera"
 subcategory: "OWL: your own machines"
 description: |-
-  A text file. Its content is in the state, so never put a secret in it; use kilatera_owl_password.
+  A text file. Its content is in the state, so never put a secret in it; use kilatera_owl_secret.
 ---
 
 # kilatera_owl_file (Resource)
 
-A text file. Its content is in the state, so never put a secret in it; use kilatera_owl_password.
+A text file. Its content is in the state, so never put a secret in it; use kilatera_owl_secret.
 
 ## Example Usage
 

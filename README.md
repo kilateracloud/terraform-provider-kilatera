@@ -1,6 +1,6 @@
 # terraform-provider-kilatera
 
-This Terraform provider manages what is on your own Linux servers: folders, files, passwords, certificates, containers, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
+This Terraform provider manages what is on your own Linux servers: folders, files, secrets, certificates, containers, Docker Compose stacks and rootless Docker. It uses the `ssh` command of your computer and needs no agent on the server.
 
 Status: early. A version 0.x can change in a way that breaks your configuration. Read the [changelog](CHANGELOG.md) before you raise the version.
 
@@ -20,7 +20,7 @@ OWL, the Owner-managed Workload Layer, manages containers, files and secrets on 
 
 - [`kilatera_owl_directory`](docs/resources/owl_directory.md): a folder with an owner and permissions.
 - [`kilatera_owl_file`](docs/resources/owl_file.md): a file with content from Terraform.
-- [`kilatera_owl_password`](docs/resources/owl_password.md): a random password, made on the server.
+- [`kilatera_owl_secret`](docs/resources/owl_secret.md): a file with a secret: one that you give, such as a token, or one that the server generates.
 - [`kilatera_owl_certificate`](docs/resources/owl_certificate.md): a private key and a self-signed certificate, made on the server.
 - [`kilatera_owl_container`](docs/resources/owl_container.md): a container without Compose, with its config files. It can change without an outage.
 - [`kilatera_owl_stack`](docs/resources/owl_stack.md): a Docker Compose stack that is started and healthy.
@@ -32,7 +32,7 @@ How it behaves:
 - **A destroy never deletes data.** It removes a folder only if the folder is empty, and volumes stay. The one exception is `purge_on_destroy` of `kilatera_owl_runtime`, which is off by default.
 - **A plan reads the server.** It shows what somebody changed by hand.
 - **Docker runs as root or rootless.** `docker_host` of a stack takes the daemon of `kilatera_owl_runtime`.
-- **A path through a symbolic link is refused** for a folder, a file, a password, a certificate and the config of a container.
+- **A path through a symbolic link is refused** for a folder, a file, a generated secret, a certificate and the config of a container.
 - **Not here:** other users, SSH settings, firewalls, other packages, and the API of a cloud.
 
 ## Prerequisites
@@ -104,8 +104,8 @@ resource "kilatera_owl_directory" "app" {
   path = "/srv/app"
 }
 
-resource "kilatera_owl_password" "app" {
-  path = "${kilatera_owl_directory.app.path}/password"
+resource "kilatera_owl_secret" "app" {
+  path = "${kilatera_owl_directory.app.path}/db_password"
 }
 ```
 
@@ -113,7 +113,7 @@ resource "kilatera_owl_password" "app" {
 
 Keep secrets out of the state:
 
-- `kilatera_owl_password` keeps only the path, the settings and a version in the state, never the password. `kilatera_owl_certificate` does the same for its private key.
+- `kilatera_owl_secret` keeps only the path, the settings and a version in the state, never the secret. Give a secret through an `ephemeral` variable: Terraform writes other variables, and text in the configuration, into a saved plan. `kilatera_owl_certificate` keeps its private key out of the state too.
 - The content of `kilatera_owl_file` and `kilatera_owl_stack`, and the `config` of `kilatera_owl_container`, **is** in the state. Do not put a secret there. Refer to a secret file.
 - Keep the state out of Git. `.gitignore` does that in this repository.
 
