@@ -202,18 +202,33 @@ func TestAccContainerMadeAgain(t *testing.T) {
 		"device cgroup rules":    byUs + "--network front --device-cgroup-rule 'c 1:3 r' " + image,
 		"processor set":          byUs + "--network front --cpuset-cpus 0 " + image,
 		"anonymous volume":       byUs + "--network front -v /data " + image,
+		"label":                  byUs + "--network front --label traefik.rule=hidden-value " + image,
+		"shared memory":          byUs + "--network front --shm-size 1g " + image,
+		"ulimits":                byUs + "--network front --ulimit nofile=1024 " + image,
+		"memory reservation":     byUs + "--network front --memory-reservation 32m " + image,
+		"stop timeout":           byUs + "--network front --stop-timeout 60 " + image,
 		"without our safeguards": "--restart unless-stopped --network front " + image,
 	} {
+		shown := map[string][2]string{
+			"read_only":          {"read_only", "true"},
+			"label":              {"unmanaged.0", "label traefik.rule"},
+			"shared memory":      {"unmanaged.0", "size of the shared memory"},
+			"memory reservation": {"unmanaged.0", "memory reservation"},
+			"stop timeout":       {"unmanaged.0", "stop timeout"},
+		}[name]
 		steps = append(steps, resource.TestStep{
 			PreConfig: func() {
 				on(t, "docker tag "+image+" web:other; docker rm -f web > /dev/null; docker run -d --name web "+command+" > /dev/null")
 			},
-			RefreshState: true, ExpectNonEmptyPlan: name != "nothing changed",
+			RefreshState: true, ExpectNonEmptyPlan: name != "nothing changed" && name != "ulimits",
 			Check: func(s *terraform.State) error {
 				if strings.Contains(s.String(), "hidden-value") {
-					return fmt.Errorf("a value of the environment is in the state")
+					return fmt.Errorf("a value of the environment or a label is in the state")
 				}
-				return nil
+				if shown[0] == "" {
+					return nil
+				}
+				return resource.TestCheckResourceAttr("kilatera_linux_container.web", shown[0], shown[1])(s)
 			},
 		}, resource.TestStep{Config: config, Check: func(*terraform.State) error {
 			if got := on(t, "docker inspect -f '{{.HostConfig.Privileged}} {{.HostConfig.PortBindings}} {{.HostConfig.SecurityOpt}} {{len .Mounts}} {{.HostConfig.UsernsMode}} {{.HostConfig.CgroupnsMode}} {{.HostConfig.DeviceCgroupRules}} {{.HostConfig.CpusetCpus}}' web"); got != "false map[] [no-new-privileges] 0  private []" {
@@ -625,6 +640,8 @@ func TestContainerRefusesWrongSettings(t *testing.T) {
 		"networks = { bridge = { aliases = [\"a\"] } }":                                                         "bridge",
 		"networks = { web = { aliases = [\"a b\"] } }":                                                          "a b",
 		"mounts = { \"data\" = { source = \"/srv\" } }":                                                         "absolute path",
+		"mounts = { \"/data/../x\" = { source = \"/srv\" } }":                                                   "absolute path",
+		"config = { \"/data/./x\" = { directory = \"/b\", files = {} } }":                                       "absolute path",
 		"mounts = { \"/data\" = { source = \"volume\" } }":                                                      "absolute path",
 		"config = { \"/a\" = { directory = \"/b\", files = { \"../c\" = \"\" } } }":                             "file name",
 		"config = { \"/a\" = { directory = \"/b\", files = {} }, \"/c\" = { directory = \"/b\", files = {} } }": "one folder",
@@ -741,7 +758,7 @@ func TestAccContainerRemovedWhenItStops(t *testing.T) {
 }
 
 // A volume that the image asks for is no setting, but a replacement leaves its data behind.
-func TestAccContainerVolumeOfImage(t *testing.T) {
+func TestAccContainerReplacementWarns(t *testing.T) {
 	containerServer(t)
 	const config = "resource \"kilatera_linux_container\" \"web\" {\n  name = \"web\"\n  image = \"web:volume\"\n  command = [\"sleep\", \"100000\"]\n}\n"
 	on(t, "docker commit --change 'VOLUME /data/' --change 'ENTRYPOINT [\"env\"]' client web:volume > /dev/null")
@@ -782,6 +799,10 @@ func TestAccContainerVolumeOfImage(t *testing.T) {
 		volume := on(t, "docker inspect -f '{{(index .Mounts 0).Name}}' web")
 		if _, said = plan(state, 64); !strings.HasPrefix(said, "WARNING") || !strings.Contains(said, "/data (volume "+volume+")") {
 			return fmt.Errorf("with another limit: %q", said)
+		}
+		on(t, "docker rm -f web > /dev/null; docker run -d --name web "+byUs+"--network none --ulimit nofile=1024 web:volume sleep 100000 > /dev/null")
+		if _, said = plan(state, 64); !strings.Contains(said, "does not need another value: nofile.") {
+			return fmt.Errorf("with ulimits: %q", said)
 		}
 		return nil
 	}})

@@ -196,10 +196,9 @@ The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ub
 }
 
 var (
-	isFileName      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@%+-]*$`)
-	isContainerPath = regexp.MustCompile(`^(/[A-Za-z0-9_.@%+-]+)+$`)
-	isNetworkName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-	isCapability    = regexp.MustCompile(`^[A-Z_]+$`)
+	isFileName    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.@%+-]*$`)
+	isNetworkName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	isCapability  = regexp.MustCompile(`^[A-Z_]+$`)
 )
 
 func (r *containerResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
@@ -236,15 +235,15 @@ func (r *containerResource) ValidateConfig(ctx context.Context, req resource.Val
 		}
 	}
 	for target := range m.Mounts.Elements() {
-		if !isContainerPath.MatchString(target) {
-			wrong(path.Root("mounts").AtMapKey(target), fmt.Sprintf("%q must be an absolute path in the container.", target))
+		if !isContainerPath(target) {
+			wrong(path.Root("mounts").AtMapKey(target), fmt.Sprintf("%q must be an absolute path in the container, without . or .. parts.", target))
 		}
 	}
 	directories := map[string]bool{}
 	for target, config := range m.Config.Elements() {
 		at := path.Root("config").AtMapKey(target)
-		if !isContainerPath.MatchString(target) {
-			wrong(at, fmt.Sprintf("%q must be an absolute path in the container.", target))
+		if !isContainerPath(target) {
+			wrong(at, fmt.Sprintf("%q must be an absolute path in the container, without . or .. parts.", target))
 		}
 		if _, both := m.Mounts.Elements()[target]; both {
 			wrong(at, target+" is both in mounts and in config.")
@@ -285,7 +284,7 @@ func (r *containerResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if !resp.Diagnostics.HasError() && plan.replaces(ctx, state) {
-		r.warnOfVolumes(ctx, state.Name.ValueString(), &resp.Diagnostics)
+		r.warnOfLosses(ctx, state.Name.ValueString(), &resp.Diagnostics)
 	}
 }
 
@@ -297,7 +296,7 @@ func (m containerModel) replaces(ctx context.Context, state containerModel) bool
 		!m.Config.Equal(state.Config) && len(m.Reload.Elements()) == 0
 }
 
-func (r *containerResource) warnOfVolumes(ctx context.Context, name string, diags *diag.Diagnostics) {
+func (r *containerResource) warnOfLosses(ctx context.Context, name string, diags *diag.Diagnostics) {
 	live, err := r.live(ctx, name, nil)
 	if errors.Is(err, errMissing) {
 		return
@@ -305,6 +304,9 @@ func (r *containerResource) warnOfVolumes(ctx context.Context, name string, diag
 	if err != nil {
 		diags.AddError("Could not read the container "+name, err.Error())
 		return
+	}
+	if ulimits := live.container.ulimits(); len(ulimits) > 0 {
+		diags.AddWarning("The container "+name+" has ulimits", "A new container gets only the ulimits that the Docker of the server gives to each container. Check that the program does not need another value: "+strings.Join(ulimits, ", ")+".")
 	}
 	volumes := live.container.anonymousVolumes()
 	if len(volumes) == 0 {

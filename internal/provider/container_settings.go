@@ -95,7 +95,7 @@ func mountArgument(target string, m containerMount) []string {
 
 // createArguments are the values of docker create. This is the place where a setting reaches docker; settingsOf reads it back.
 func (s containerSettings) createArguments(name string, withAliases bool) []string {
-	args := append(s.safeguards(), "--cgroupns", "private", "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3", "--restart", s.restart)
+	args := append(s.safeguards(), "--cgroupns", "private", "--shm-size", strconv.FormatInt(sharedMemory, 10), "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3", "--restart", s.restart)
 	for _, target := range slices.Sorted(maps.Keys(s.mounts)) {
 		args = append(args, mountArgument(target, s.mounts[target])...)
 	}
@@ -180,7 +180,8 @@ type inspectedContainer struct {
 		Init                                         *bool
 		CapAdd, CapDrop, SecurityOpt                 []string
 		GroupAdd, DNS, ExtraHosts, DeviceCgroupRules []string
-		Memory, NanoCpus                             int64
+		Memory, MemoryReservation, NanoCpus, ShmSize int64
+		Ulimits                                      []struct{ Name string }
 		PidsLimit                                    *int64
 		PortBindings                                 map[string]any
 		Tmpfs, Sysctls                               map[string]string
@@ -203,6 +204,7 @@ type inspectedConfig struct {
 	Labels                                        map[string]string
 	Volumes                                       map[string]struct{}
 	Healthcheck                                   *inspectedHealthcheck
+	StopTimeout                                   *int64
 }
 
 type inspectedHealthcheck struct {
@@ -237,7 +239,17 @@ func secondsOr(nanoseconds, whenZero int64) int64 {
 
 func upTo(n, unit int64) int64 { return (n + unit - 1) / unit }
 
-const defaultNetwork = "bridge"
+const (
+	defaultNetwork = "bridge"
+	sharedMemory   = 64 << 20
+)
+
+var containerPathWords = regexp.MustCompile(`^(/[A-Za-z0-9_.@%+-]+)+$`)
+
+// isContainerPath refuses a path that Docker would write in another way, because every plan would then show a change.
+func isContainerPath(target string) bool {
+	return containerPathWords.MatchString(target) && path.Clean(target) == target
+}
 
 var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -250,6 +262,15 @@ func (c inspectedContainer) anonymousVolumes() map[string]string {
 		}
 	}
 	return found
+}
+
+// ulimits are also the ones that the daemon gives to each container, so they cannot be a difference.
+func (c inspectedContainer) ulimits() []string {
+	var names []string
+	for _, limit := range c.HostConfig.Ulimits {
+		names = append(names, limit.Name)
+	}
+	return sortedSet(names)
 }
 
 // settingsOf reads the settings of a container. What the image gives counts as not set, unless want has the same value.
@@ -346,6 +367,9 @@ func unmanagedOf(c inspectedContainer, image *inspectedConfig) []string {
 	add(h.UsernsMode == "host", "user namespace of the host")
 	add(h.CgroupnsMode == "host", "cgroup namespace of the host")
 	add(h.CpusetCpus != "" || h.CpusetMems != "", "a set of processors or memory")
+	add(h.ShmSize != sharedMemory, "size of the shared memory")
+	add(h.MemoryReservation > 0, "memory reservation")
+	add(c.Config.StopTimeout != nil, "stop timeout")
 	add(h.Init != nil && *h.Init, "init")
 	add(len(h.GroupAdd) > 0, "extra groups")
 	add(len(h.DNS) > 0, "DNS servers")
@@ -374,6 +398,10 @@ func unmanagedOf(c inspectedContainer, image *inspectedConfig) []string {
 		add(!slices.Equal(c.Config.Entrypoint, image.Entrypoint), "entrypoint")
 		add(path.Clean("/"+c.Config.WorkingDir) != path.Clean("/"+image.WorkingDir), "working folder")
 		add(c.Config.StopSignal != image.StopSignal, "stop signal")
+		for label, value := range c.Config.Labels {
+			ofImage, known := image.Labels[label]
+			add(!strings.HasPrefix(label, "com.docker.compose.") && (!known || ofImage != value), "label "+label)
+		}
 		for _, variable := range c.Config.Env {
 			key, _, _ := strings.Cut(variable, "=")
 			// Docker adds a PATH and the proxies of its own settings.
