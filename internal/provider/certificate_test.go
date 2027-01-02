@@ -221,7 +221,7 @@ func TestAccCertificate(t *testing.T) {
 			{Config: sshSudo(certificate(`["db,DNS:evil"]`, "")), ExpectError: regexp.MustCompile(`DNS\s+name`)},
 			{Config: first, Check: resource.ComposeTestCheckFunc(read(true),
 				expectOn(t, "openssl x509 -noout -ext subjectAltName -in /srv/cert/tls/server.crt | tail -1", "DNS:db, DNS:db.example.com"),
-				expectOn(t, "openssl x509 -noout -text -in /srv/cert/tls/server.crt | grep -o 'CA:.*'", "CA:FALSE"),
+				expectOn(t, "openssl x509 -noout -text -in /srv/cert/tls/server.crt | grep -oE 'CA:(TRUE|FALSE)'", "CA:FALSE"),
 				expectOn(t, "openssl verify -CAfile /srv/cert/tls/server.crt /srv/cert/tls/server.crt", "/srv/cert/tls/server.crt: OK"))},
 			{ResourceName: "kilatera_linux_certificate.c", ImportState: true, ImportStateId: "/srv/cert/tls", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
 			{PreConfig: func() { on(t, "chown 0:0 /srv/cert/tls/server.key") }, Config: first, Check: read(false)},
