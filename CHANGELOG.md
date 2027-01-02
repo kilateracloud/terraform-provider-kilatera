@@ -2,25 +2,36 @@
 
 ## 0.3.0
 
-- Resource `kilatera_linux_container`: a container without Docker Compose, so no file on the server has its settings. It writes the config files of the container, tests them before they reach it, and loads them without a restart. With `start_first`, a new container starts next to the old one, and takes over when it is healthy. When something fails, the old container and files come back. A container that Compose or a person made can be imported
-- Each resource and data source for a server starts with `kilatera_linux_` in place of `kilatera_`, such as `kilatera_linux_file`. The provider, its settings, the behavior and what is on a server stay the same
-- The module `postgres` is not in this repository any more. It is the module [`sql`](https://registry.terraform.io/modules/kilateracloud/modules/kilatera/latest/submodules/sql) of [terraform-kilatera-modules](https://github.com/kilateracloud/terraform-kilatera-modules). The module of 0.2.0 does not work with this version of the provider
+- Resource `kilatera_owl_container`: a container without Docker Compose, so no file on the server has its settings. It writes the config files of the container, tests them before they reach it, and loads them without a restart. With `start_first`, a new container starts next to the old one, and takes over when it is healthy. When something fails, the old container and files come back. A container that Compose or a person made can be imported
+- Each resource and data source starts with `kilatera_owl_`, for OWL, the Owner-managed Workload Layer: what runs on your own machines. The table below has the old and new names. The provider, its settings, the behavior and what is on a server stay the same
+- The module `postgres` is not in this repository any more. It is the module [`sql_postgres`](https://registry.terraform.io/modules/kilateracloud/modules/kilatera/latest/submodules/sql_postgres) of [terraform-kilatera-modules](https://github.com/kilateracloud/terraform-kilatera-modules). The module of 0.2.0 does not work with this version of the provider
 
 To move a configuration from 0.2.0:
 
 1. With version 0.2.0, apply until the plan is empty
 2. Change `version` in `required_providers` to `~> 0.3.0`
-3. Change `kilatera_` to `kilatera_linux_` in each resource, data source and reference
+3. Change the name of each resource and data source, also where the configuration refers to it:
+
+   | 0.2.0 | 0.3.0 |
+   |---|---|
+   | `kilatera_directory` | `kilatera_owl_directory` |
+   | `kilatera_file` | `kilatera_owl_file` |
+   | `kilatera_path` (data source) | `kilatera_owl_path` |
+   | `kilatera_password` | `kilatera_owl_password` |
+   | `kilatera_certificate` | `kilatera_owl_certificate` |
+   | `kilatera_compose_stack` | `kilatera_owl_stack` |
+   | `kilatera_docker_rootless` | `kilatera_owl_runtime` |
+
 4. Write a `moved` block for each resource, from the old name to the new one. A data source needs none:
 
    ```hcl
    moved {
      from = kilatera_directory.app
-     to   = kilatera_linux_directory.app
+     to   = kilatera_owl_directory.app
    }
    ```
 
-5. If you use the module `postgres`: in its block, change `source` to `kilateracloud/modules/kilatera//modules/sql` and add `version = "~> 0.1.0"`. Keep the name of the block. [More about this move](https://github.com/kilateracloud/terraform-kilatera-modules/blob/main/modules/sql/README.md#first-time-on-a-server)
+5. If you use the module `postgres`: in its block, change `source` to `kilateracloud/modules/kilatera//modules/sql_postgres` and add `version = "~> 0.1.0"`. Keep the name of the block. With rootless Docker, also change its input `rootless` to `runtime`. [More about this move](https://github.com/kilateracloud/terraform-kilatera-modules/blob/main/modules/sql_postgres/README.md#first-time-on-a-server)
 6. Run `terraform init -upgrade` and `terraform plan`. The plan shows only moves: 0 to add, 0 to change, 0 to destroy. If it shows more, do not apply
 7. Apply. Keep the `moved` blocks until each state has moved
 

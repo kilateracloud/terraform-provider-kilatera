@@ -31,7 +31,7 @@ func (p *kilateraProvider) Metadata(_ context.Context, _ provider.MetadataReques
 
 func (p *kilateraProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manages folders, files, passwords, certificates, containers, Docker Compose stacks and rootless Docker on a Linux server, over the ssh command of this computer.",
+		Description: "Manages folders, files, passwords, certificates, containers, Docker Compose stacks and rootless Docker on your own Linux server, over the ssh command of this computer. These resources are OWL, the Owner-managed Workload Layer.",
 		Attributes: map[string]schema.Attribute{
 			"host": schema.StringAttribute{
 				Optional:    true,
@@ -58,7 +58,7 @@ func (p *kilateraProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 	if m.Host.IsUnknown() || m.Command.IsUnknown() {
-		missing := noServer{"The server is not known yet", "A kilatera_linux_ resource needs host or command of the provider at plan time."}
+		missing := noServer{"The server is not known yet", "A resource on a server needs host or command of the provider at plan time."}
 		resp.ResourceData, resp.DataSourceData = missing, missing
 		return
 	}
@@ -69,7 +69,7 @@ func (p *kilateraProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 	if m.Host.ValueString() == "" && len(command) == 0 {
-		missing := noServer{"Set host or command", "A kilatera_linux_ resource needs one of the two in the provider."}
+		missing := noServer{"Set host or command", "A resource on a server needs one of the two in the provider."}
 		resp.ResourceData, resp.DataSourceData = missing, missing
 		return
 	}

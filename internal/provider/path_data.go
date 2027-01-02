@@ -21,7 +21,7 @@ type pathModel struct {
 }
 
 func (d *pathDataSource) Metadata(_ context.Context, _ datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	resp.TypeName = "kilatera_linux_path"
+	resp.TypeName = "kilatera_owl_path"
 }
 
 func (d *pathDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {

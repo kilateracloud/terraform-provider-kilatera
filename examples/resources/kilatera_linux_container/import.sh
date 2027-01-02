@@ -1,1 +1,0 @@
-terraform import kilatera_linux_container.web web

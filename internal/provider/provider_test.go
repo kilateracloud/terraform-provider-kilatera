@@ -51,22 +51,22 @@ func sshSudo(config string) string {
 
 func files(rotation, content string) string {
 	return fmt.Sprintf(`
-resource "kilatera_linux_directory" "d" {
+resource "kilatera_owl_directory" "d" {
   path  = "/srv/test/deep"
   owner = "70:70"
   mode  = "0750"
 }
-resource "kilatera_linux_file" "f" {
-  path    = "${kilatera_linux_directory.d.path}/f.txt"
+resource "kilatera_owl_file" "f" {
+  path    = "${kilatera_owl_directory.d.path}/f.txt"
   content = %q
   mode    = "0640"
 }
-resource "kilatera_linux_password" "p" {
-  path     = "${kilatera_linux_directory.d.path}/p"
+resource "kilatera_owl_password" "p" {
+  path     = "${kilatera_owl_directory.d.path}/p"
   rotation = %q
 }
-data "kilatera_linux_path" "none" { path = "/srv/none" }
-output "none" { value = data.kilatera_linux_path.none.exists }
+data "kilatera_owl_path" "none" { path = "/srv/none" }
+output "none" { value = data.kilatera_owl_path.none.exists }
 `, content, rotation)
 }
 
@@ -100,7 +100,7 @@ func TestAccFiles(t *testing.T) {
 					}
 					return nil
 				})},
-			{ResourceName: "kilatera_linux_file.f", ImportState: true, ImportStateId: "/srv/test/deep/f.txt", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
+			{ResourceName: "kilatera_owl_file.f", ImportState: true, ImportStateId: "/srv/test/deep/f.txt", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "path"},
 			{
 				PreConfig: func() {
 					on(t, "echo changed > /srv/test/deep/f.txt; chmod 777 /srv/test/deep; touch /srv/test/deep/data")
@@ -113,7 +113,7 @@ func TestAccFiles(t *testing.T) {
 					return nil
 				},
 			},
-			{Config: sshSudo(`resource "kilatera_linux_directory" "bad" { path = "/srv/../etc" }`), ExpectError: regexp.MustCompile("absolute path")},
+			{Config: sshSudo(`resource "kilatera_owl_directory" "bad" { path = "/srv/../etc" }`), ExpectError: regexp.MustCompile("absolute path")},
 			{Config: sshSudo(files("2", "it's $1\n")), Check: func(s *terraform.State) error {
 				old := password
 				if err := secret(s); err != nil {
@@ -130,9 +130,9 @@ func TestAccFiles(t *testing.T) {
 
 func stack(command string) string {
 	return fmt.Sprintf(`
-resource "kilatera_linux_directory" "s" { path = "/srv/stack" }
-resource "kilatera_linux_compose_stack" "s" {
-  directory    = kilatera_linux_directory.s.path
+resource "kilatera_owl_directory" "s" { path = "/srv/stack" }
+resource "kilatera_owl_stack" "s" {
+  directory    = kilatera_owl_directory.s.path
   wait_seconds = 20
   content      = <<-Y
     name: stack
@@ -148,24 +148,24 @@ resource "kilatera_linux_compose_stack" "s" {
 }
 
 func TestAccLinks(t *testing.T) {
-	const folder = "resource \"kilatera_linux_directory\" \"d\" {\n  path  = \"/srv/theirs\"\n  owner = \"1000:1000\"\n}\n"
+	const folder = "resource \"kilatera_owl_directory\" \"d\" {\n  path  = \"/srv/theirs\"\n  owner = \"1000:1000\"\n}\n"
 	const victims = `cat /root/victim/f; stat -c '%u %a' /root/victim /root/victim/f`
 	for _, c := range []struct {
 		name, config, attack string
 		refused              bool
 	}{
-		{"folder", `resource "kilatera_linux_directory" "x" {
-  path  = "${kilatera_linux_directory.d.path}/x"
+		{"folder", `resource "kilatera_owl_directory" "x" {
+  path  = "${kilatera_owl_directory.d.path}/x"
   owner = "1000:1000"
 }`, "rmdir /srv/theirs/x; ln -s /root/victim /srv/theirs/x", true},
-		{"password", `resource "kilatera_linux_password" "x" { path = "${kilatera_linux_directory.d.path}/x" }`, "ln -sf /root/victim/f /srv/theirs/x", true},
-		{"file", `resource "kilatera_linux_file" "x" {
-  path    = "${kilatera_linux_directory.d.path}/x"
+		{"password", `resource "kilatera_owl_password" "x" { path = "${kilatera_owl_directory.d.path}/x" }`, "ln -sf /root/victim/f /srv/theirs/x", true},
+		{"file", `resource "kilatera_owl_file" "x" {
+  path    = "${kilatera_owl_directory.d.path}/x"
   content = "text"
 }`, "ln -sf /root/victim/f /srv/theirs/x", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			on(t, "mkdir -m 700 /root/victim; echo secret > /root/victim/f; chmod 600 /root/victim/f")
+			on(t, "mkdir -m 700 /root/victim; echo not-yours > /root/victim/f; chmod 600 /root/victim/f")
 			t.Cleanup(func() { on(t, "rm -rf /root/victim /srv/theirs") })
 			steps := []resource.TestStep{
 				{Config: sshRoot(folder + c.config)},
@@ -173,7 +173,7 @@ func TestAccLinks(t *testing.T) {
 					PreConfig:    func() { on(t, c.attack) },
 					RefreshState: true, ExpectNonEmptyPlan: true,
 					Check: func(s *terraform.State) error {
-						if strings.Contains(s.String(), "secret") {
+						if strings.Contains(s.String(), "not-yours") {
 							return fmt.Errorf("the file behind the link is in the state")
 						}
 						return nil
@@ -185,7 +185,7 @@ func TestAccLinks(t *testing.T) {
 				steps[2].ExpectError = regexp.MustCompile(`symbolic\s+link`)
 			}
 			resource.Test(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps, CheckDestroy: func(*terraform.State) error {
-				if got := on(t, victims); got != "secret\n0 700\n0 600" {
+				if got := on(t, victims); got != "not-yours\n0 700\n0 600" {
 					return fmt.Errorf("something behind the link changed: %q", got)
 				}
 				return nil
@@ -195,17 +195,17 @@ func TestAccLinks(t *testing.T) {
 }
 
 func TestAccLinkedParent(t *testing.T) {
-	const folders = `resource "kilatera_linux_directory" "d" {
+	const folders = `resource "kilatera_owl_directory" "d" {
   path  = "/srv/theirs"
   owner = "1000:1000"
 }
-resource "kilatera_linux_directory" "sub" { path = "${kilatera_linux_directory.d.path}/sub" }
+resource "kilatera_owl_directory" "sub" { path = "${kilatera_owl_directory.d.path}/sub" }
 `
 	for name, config := range map[string]string{
-		"folder":   `resource "kilatera_linux_directory" "x" { path = "${kilatera_linux_directory.sub.path}/folder" }`,
-		"password": `resource "kilatera_linux_password" "x" { path = "${kilatera_linux_directory.sub.path}/file" }`,
-		"file": `resource "kilatera_linux_file" "x" {
-  path    = "${kilatera_linux_directory.sub.path}/file"
+		"folder":   `resource "kilatera_owl_directory" "x" { path = "${kilatera_owl_directory.sub.path}/folder" }`,
+		"password": `resource "kilatera_owl_password" "x" { path = "${kilatera_owl_directory.sub.path}/file" }`,
+		"file": `resource "kilatera_owl_file" "x" {
+  path    = "${kilatera_owl_directory.sub.path}/file"
   content = "text"
 }`,
 	} {
@@ -272,11 +272,11 @@ func TestAccRootlessNeedsUbuntu(t *testing.T) {
 
 func TestServerIsOnlyNeededByItsResources(t *testing.T) {
 	s := newCertificateServer(t)
-	resp, err := s.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "kilatera_linux_certificate", CurrentState: s.config("web")})
+	resp, err := s.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{TypeName: "kilatera_owl_certificate", CurrentState: s.config("web")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := errorText(resp.Diagnostics); !strings.Contains(got, "host") || !strings.Contains(got, "kilatera_linux_") {
+	if got := errorText(resp.Diagnostics); !strings.Contains(got, "host") || !strings.Contains(got, "resource on a server") {
 		t.Fatalf("got %q, want an error that names host", got)
 	}
 }

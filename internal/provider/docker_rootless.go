@@ -46,7 +46,7 @@ type dockerRootlessModel struct {
 }
 
 func (r *dockerRootlessResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = "kilatera_linux_docker_rootless"
+	resp.TypeName = "kilatera_owl_runtime"
 }
 
 func limitAttribute(description string) schema.StringAttribute {
@@ -60,7 +60,7 @@ func limitAttribute(description string) schema.StringAttribute {
 
 func (r *dockerRootlessResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.",
+		Description: "The place where containers run: rootless Docker on Ubuntu, for a user of its own without root rights. Installs Docker from Docker's own packages when it is missing. Needs root or sudo. Destroying it stops the daemon and its containers, but keeps the user, the packages and all data, unless purge_on_destroy is true.",
 		Attributes: map[string]schema.Attribute{
 			"user": schema.StringAttribute{
 				Required:      true,

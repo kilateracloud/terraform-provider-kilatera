@@ -31,7 +31,7 @@ func site(text string) string {
 func webWith(files map[string]string, extra string) string {
 	encoded, _ := json.Marshal(files)
 	return fmt.Sprintf(`
-resource "kilatera_linux_container" "web" {
+resource "kilatera_owl_container" "web" {
   name     = "web"
   image    = %q
   networks = {
@@ -104,7 +104,7 @@ func anotherContainer(t *testing.T, id *string) resource.TestCheckFunc {
 }
 
 const allSettings = `
-resource "kilatera_linux_container" "all" {
+resource "kilatera_owl_container" "all" {
   name     = "all"
   image    = %q
   command  = ["nginx", "-g", "daemon off; master_process on;"]
@@ -180,7 +180,7 @@ const byUs = "--restart unless-stopped --security-opt no-new-privileges --log-dr
 func TestAccContainerMadeAgain(t *testing.T) {
 	containerServer(t)
 	image := os.Getenv("KILATERA_TEST_IMAGE")
-	config := sshRoot(fmt.Sprintf("resource \"kilatera_linux_container\" \"web\" {\n  name = \"web\"\n  image = %q\n  networks = { front = {} }\n}\n", image))
+	config := sshRoot(fmt.Sprintf("resource \"kilatera_owl_container\" \"web\" {\n  name = \"web\"\n  image = %q\n  networks = { front = {} }\n}\n", image))
 	steps := []resource.TestStep{{Config: config}}
 	for name, command := range map[string]string{
 		"nothing changed":        byUs + "--network front " + image,
@@ -246,7 +246,7 @@ func TestAccContainerMadeAgain(t *testing.T) {
 				if shown[0] == "" {
 					return nil
 				}
-				return resource.TestCheckResourceAttr("kilatera_linux_container.web", shown[0], shown[1])(s)
+				return resource.TestCheckResourceAttr("kilatera_owl_container.web", shown[0], shown[1])(s)
 			},
 		}, resource.TestStep{Config: config, Check: func(*terraform.State) error {
 			if got := on(t, "docker inspect -f '{{.HostConfig.Privileged}} {{.HostConfig.PortBindings}} {{.HostConfig.SecurityOpt}} {{len .Mounts}} {{.HostConfig.UsernsMode}} {{.HostConfig.CgroupnsMode}} {{.HostConfig.DeviceCgroupRules}} {{.HostConfig.CpusetCpus}}' web"); got != "false map[] [no-new-privileges] 0  private []" {
@@ -327,7 +327,7 @@ func TestAccContainerUnknownFile(t *testing.T) {
 			},
 			RefreshState: true, ExpectNonEmptyPlan: true,
 			Check: func(s *terraform.State) error {
-				state := fmt.Sprint(s.RootModule().Resources["kilatera_linux_container.web"].Primary.Attributes)
+				state := fmt.Sprint(s.RootModule().Resources["kilatera_owl_container.web"].Primary.Attributes)
 				for _, name := range []string{"extra.conf", ".hidden", "with space", "link.conf"} {
 					if !strings.Contains(state, name) {
 						return fmt.Errorf("%s is not in the plan", name)
@@ -575,12 +575,12 @@ docker compose -f /tmp/compose.yml up -d --quiet-pull 2> /dev/null`)
 	containerSteps(t,
 		resource.TestStep{PreConfig: untouched, Config: config, ExpectError: regexp.MustCompile(`(?s)did\s+not\s+make.*terraform\s+import`)},
 		resource.TestStep{
-			PreConfig: untouched, Config: config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true,
+			PreConfig: untouched, Config: config, ResourceName: "kilatera_owl_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true,
 			ImportStateVerify: false,
 		},
 		resource.TestStep{
 			PreConfig: func() { untouched(); stop = startRequests(t) }, Config: config,
-			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("kilatera_linux_container.web", plancheck.ResourceActionUpdate)}},
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("kilatera_owl_container.web", plancheck.ResourceActionUpdate)}},
 			Check: resource.ComposeTestCheckFunc(served(t, "one"), anotherContainer(t, &id), func(s *terraform.State) error {
 				stop()
 				if got := on(t, "docker inspect web"); strings.Contains(got, "hidden-value") || strings.Contains(got, "com.docker.compose") {
@@ -593,7 +593,7 @@ docker compose -f /tmp/compose.yml up -d --quiet-pull 2> /dev/null`)
 			}),
 		},
 		resource.TestStep{
-			ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "name",
+			ResourceName: "kilatera_owl_container.web", ImportState: true, ImportStateId: "web", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "name",
 			ImportStateVerifyIgnore: []string{"config", "mounts", "check", "reload", "start_first", "wait_seconds"},
 		},
 	)
@@ -608,7 +608,7 @@ func TestAccContainerImportSharedNetwork(t *testing.T) {
 			before := on(t, "docker run -d --name web --network "+network+" "+os.Getenv("KILATERA_TEST_IMAGE")+" > /dev/null; "+firewalls)
 			config := sshRoot(web("one", containerReload+"  start_first = true\n"))
 			containerSteps(t,
-				resource.TestStep{Config: config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+				resource.TestStep{Config: config, ResourceName: "kilatera_owl_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
 				resource.TestStep{Config: config, Check: resource.ComposeTestCheckFunc(served(t, "one"), func(*terraform.State) error {
 					if got := on(t, firewalls); got != before {
 						return fmt.Errorf("the firewall changed: %s", got)
@@ -652,7 +652,7 @@ func TestAccContainerDestroy(t *testing.T) {
 
 func TestContainerRefusesWrongSettings(t *testing.T) {
 	t.Setenv("TF_ACC", "1")
-	const start = "provider \"kilatera\" { command = [\"false\"] }\nresource \"kilatera_linux_container\" \"x\" {\n  name = \"xx\"\n  image = \"nginx\"\n"
+	const start = "provider \"kilatera\" { command = [\"false\"] }\nresource \"kilatera_owl_container\" \"x\" {\n  name = \"xx\"\n  image = \"nginx\"\n"
 	for wrong, message := range map[string]string{
 		"networks = { host = {} }":                                                                              "networks",
 		"networks = { bridge = { aliases = [\"a\"] } }":                                                         "bridge",
@@ -689,7 +689,7 @@ docker run -d --name web --network front -v /srv/web/conf.d:/etc/nginx/conf.d:ro
 	id := containerID(t, "web")
 	config := sshRoot(web("one", containerReload))
 	containerSteps(t,
-		resource.TestStep{Config: config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+		resource.TestStep{Config: config, ResourceName: "kilatera_owl_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
 		resource.TestStep{Config: config, ExpectError: regexp.MustCompile(`no\s+plan\s+showed\s+them:\s+/srv/web/conf.d/site.conf`)},
 		resource.TestStep{
 			PreConfig: func() {
@@ -720,7 +720,7 @@ func (secret planHides) CheckPlan(_ context.Context, req plancheck.CheckPlanRequ
 func TestAccContainerImportCommand(t *testing.T) {
 	image := os.Getenv("KILATERA_TEST_IMAGE")
 	with := func(command string) string {
-		return sshRoot(fmt.Sprintf("resource \"kilatera_linux_container\" \"web\" {\n  name = \"web\"\n  image = %q\n  networks = { front = {} }\n%s}\n", image, command))
+		return sshRoot(fmt.Sprintf("resource \"kilatera_owl_container\" \"web\" {\n  name = \"web\"\n  image = %q\n  networks = { front = {} }\n%s}\n", image, command))
 	}
 	for _, c := range []struct {
 		name, run, config string
@@ -735,7 +735,7 @@ func TestAccContainerImportCommand(t *testing.T) {
 			on(t, "docker run -d --name web "+byUs+"--network front "+c.run+" > /dev/null")
 			id := containerID(t, "web")
 			containerSteps(t,
-				resource.TestStep{Config: c.config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+				resource.TestStep{Config: c.config, ResourceName: "kilatera_owl_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
 				resource.TestStep{
 					Config:           c.config,
 					ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{planHides("hidden-value")}},
@@ -761,7 +761,7 @@ func TestAccContainerRemovedWhenItStops(t *testing.T) {
 	id := containerID(t, "web")
 	config := sshRoot(web("one", containerReload))
 	containerSteps(t,
-		resource.TestStep{Config: config, ResourceName: "kilatera_linux_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
+		resource.TestStep{Config: config, ResourceName: "kilatera_owl_container.web", ImportState: true, ImportStateId: "web", ImportStatePersist: true},
 		resource.TestStep{Config: config, ExpectError: regexp.MustCompile(`docker\s+run\s+--rm`)},
 		resource.TestStep{
 			PreConfig: func() {
@@ -778,7 +778,7 @@ func TestAccContainerRemovedWhenItStops(t *testing.T) {
 // A volume that the image asks for is no setting, but a replacement leaves its data behind.
 func TestAccContainerReplacementWarns(t *testing.T) {
 	containerServer(t)
-	const config = "resource \"kilatera_linux_container\" \"web\" {\n  name = \"web\"\n  image = \"web:volume\"\n  command = [\"sleep\", \"100000\"]\n}\n"
+	const config = "resource \"kilatera_owl_container\" \"web\" {\n  name = \"web\"\n  image = \"web:volume\"\n  command = [\"sleep\", \"100000\"]\n}\n"
 	on(t, "docker commit --change 'VOLUME /data/' --change 'ENTRYPOINT [\"env\"]' client web:volume > /dev/null")
 	containerSteps(t, resource.TestStep{Config: sshRoot(config), Check: func(*terraform.State) error {
 		ctx := context.Background()
@@ -794,10 +794,10 @@ func TestAccContainerReplacementWarns(t *testing.T) {
 		if _, err := server.ConfigureProvider(ctx, &tfprotov6.ConfigureProviderRequest{Config: object(t, schemas.Provider.ValueType(), map[string]any{"command": command})}); err != nil {
 			return err
 		}
-		typ := schemas.ResourceSchemas["kilatera_linux_container"].ValueType()
+		typ := schemas.ResourceSchemas["kilatera_owl_container"].ValueType()
 		plan := func(prior *tfprotov6.DynamicValue, memory any) (*tfprotov6.DynamicValue, string) {
 			wanted := object(t, typ, map[string]any{"name": "web", "image": "web:volume", "command": stringList("sleep", "100000"), "memory_mb": memory})
-			resp, err := server.PlanResourceChange(ctx, &tfprotov6.PlanResourceChangeRequest{TypeName: "kilatera_linux_container", PriorState: prior, Config: wanted, ProposedNewState: wanted})
+			resp, err := server.PlanResourceChange(ctx, &tfprotov6.PlanResourceChangeRequest{TypeName: "kilatera_owl_container", PriorState: prior, Config: wanted, ProposedNewState: wanted})
 			if err != nil {
 				t.Fatal(err)
 			}

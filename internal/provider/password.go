@@ -22,7 +22,7 @@ type passwordModel struct {
 }
 
 func (r *passwordResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = "kilatera_linux_password"
+	resp.TypeName = "kilatera_owl_password"
 }
 
 func (r *passwordResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {

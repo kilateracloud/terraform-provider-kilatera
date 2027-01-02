@@ -2,20 +2,16 @@ package provider
 
 import (
 	"context"
-	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 )
 
 const ownAddress = "registry.terraform.io/kilateracloud/kilatera"
 
-// fromShortName takes the state of the same resource under its name until version 0.2.0, such as kilatera_file.
-func fromShortName(ctx context.Context, r resource.Resource) []resource.StateMover {
-	var meta resource.MetadataResponse
-	r.Metadata(ctx, resource.MetadataRequest{}, &meta)
+// fromOldName takes the state of the same resource under its name until version 0.2.0.
+func fromOldName(ctx context.Context, r resource.Resource, oldType string) []resource.StateMover {
 	var current resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &current)
-	oldType := "kilatera_" + strings.TrimPrefix(meta.TypeName, "kilatera_linux_")
 
 	return []resource.StateMover{{
 		SourceSchema: &current.Schema,
@@ -34,25 +30,25 @@ func fromShortName(ctx context.Context, r resource.Resource) []resource.StateMov
 }
 
 func (r *directoryResource) MoveState(ctx context.Context) []resource.StateMover {
-	return fromShortName(ctx, r)
+	return fromOldName(ctx, r, "kilatera_directory")
 }
 
 func (r *fileResource) MoveState(ctx context.Context) []resource.StateMover {
-	return fromShortName(ctx, r)
+	return fromOldName(ctx, r, "kilatera_file")
 }
 
 func (r *passwordResource) MoveState(ctx context.Context) []resource.StateMover {
-	return fromShortName(ctx, r)
+	return fromOldName(ctx, r, "kilatera_password")
 }
 
 func (r *certificateResource) MoveState(ctx context.Context) []resource.StateMover {
-	return fromShortName(ctx, r)
+	return fromOldName(ctx, r, "kilatera_certificate")
 }
 
 func (r *composeResource) MoveState(ctx context.Context) []resource.StateMover {
-	return fromShortName(ctx, r)
+	return fromOldName(ctx, r, "kilatera_compose_stack")
 }
 
 func (r *dockerRootlessResource) MoveState(ctx context.Context) []resource.StateMover {
-	return fromShortName(ctx, r)
+	return fromOldName(ctx, r, "kilatera_docker_rootless")
 }

@@ -99,7 +99,7 @@ func (namesValidator) ValidateList(_ context.Context, req validator.ListRequest,
 }
 
 func (r *certificateResource) Metadata(_ context.Context, _ resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = "kilatera_linux_certificate"
+	resp.TypeName = "kilatera_owl_certificate"
 }
 
 func (r *certificateResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {

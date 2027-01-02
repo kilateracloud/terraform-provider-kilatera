@@ -1,1 +1,0 @@
-terraform import kilatera_linux_docker_rootless.apps apps

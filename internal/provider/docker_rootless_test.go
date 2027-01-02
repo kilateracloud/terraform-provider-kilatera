@@ -22,7 +22,7 @@ func expectOn(t *testing.T, script, want string) resource.TestCheckFunc {
 }
 
 func rootless(user, more string) string {
-	return fmt.Sprintf("resource \"kilatera_linux_docker_rootless\" \"r\" {\n  user = %q\n  %s\n}\n", user, more)
+	return fmt.Sprintf("resource \"kilatera_owl_runtime\" \"r\" {\n  user = %q\n  %s\n}\n", user, more)
 }
 
 const (
@@ -125,12 +125,12 @@ dpkg-deb -b /tmp/p /tmp/p.deb; dpkg -i /tmp/p.deb`)
 					expect(`getent passwd apps | cut -d: -f7; id -nG apps; passwd -S apps | cut -d' ' -f2`, "/usr/sbin/nologin\napps\nL"),
 					func(s *terraform.State) error {
 						return resource.ComposeTestCheckFunc(
-							resource.TestCheckResourceAttr("kilatera_linux_docker_rootless.r", "subuid_start", on(t, "sed -n 's/^apps:\\([0-9]*\\):.*/\\1/p' /etc/subuid")),
-							resource.TestCheckResourceAttr("kilatera_linux_docker_rootless.r", "subgid_start", on(t, "sed -n 's/^apps:\\([0-9]*\\):.*/\\1/p' /etc/subgid")))(s)
+							resource.TestCheckResourceAttr("kilatera_owl_runtime.r", "subuid_start", on(t, "sed -n 's/^apps:\\([0-9]*\\):.*/\\1/p' /etc/subuid")),
+							resource.TestCheckResourceAttr("kilatera_owl_runtime.r", "subgid_start", on(t, "sed -n 's/^apps:\\([0-9]*\\):.*/\\1/p' /etc/subgid")))(s)
 					},
-					resource.TestMatchResourceAttr("kilatera_linux_docker_rootless.r", "docker_host", regexp.MustCompile(`^unix:///run/user/[0-9]+/docker\.sock$`))),
+					resource.TestMatchResourceAttr("kilatera_owl_runtime.r", "docker_host", regexp.MustCompile(`^unix:///run/user/[0-9]+/docker\.sock$`))),
 			},
-			{ResourceName: "kilatera_linux_docker_rootless.r", ImportState: true, ImportStateId: "apps", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "user"},
+			{ResourceName: "kilatera_owl_runtime.r", ImportState: true, ImportStateId: "apps", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "user"},
 			{
 				PreConfig: func() {
 					loadImage(t, rootlessDocker)
@@ -204,8 +204,8 @@ func hostedStack(host string) string {
 }
 
 func TestAccDockerRootlessStack(t *testing.T) {
-	config := hostedStack("kilatera_linux_docker_rootless.r.docker_host")
-	theirs := strings.Replace(config, `{ path = "/srv/stack" }`, "{\n  path  = \"/srv/stack\"\n  owner = \"${kilatera_linux_docker_rootless.r.uid}:0\"\n}", 1)
+	config := hostedStack("kilatera_owl_runtime.r.docker_host")
+	theirs := strings.Replace(config, `{ path = "/srv/stack" }`, "{\n  path  = \"/srv/stack\"\n  owner = \"${kilatera_owl_runtime.r.uid}:0\"\n}", 1)
 	var daemon string
 	const all = `docker ps -aq --filter label=com.docker.compose.project=stack | wc -l`
 	resource.Test(t, resource.TestCase{
@@ -246,7 +246,7 @@ rm /home/apps/.config/systemd/user/docker.service`)
 					on(t, `chown apps /srv/stack; ln -sf /etc/shadow /srv/stack/compose.yml`)
 				},
 				RefreshState: true, ExpectNonEmptyPlan: true,
-				Check: resource.TestCheckResourceAttr("kilatera_linux_compose_stack.s", "content", ""),
+				Check: resource.TestCheckResourceAttr("kilatera_owl_stack.s", "content", ""),
 			},
 			{Config: theirs, ExpectError: regexp.MustCompile(`must\s+belong\s+to\s+root`)},
 			{
@@ -270,7 +270,7 @@ runuser -u apps -- ln -sf /var/run/docker.sock /run/user/$u/docker.sock`)
 				PreConfig: func() {
 					on(t, `mkdir -p /srv/real/stack; chmod 755 /srv/real; ln -s real /srv/link`)
 				},
-				Config: strings.Replace(config, "kilatera_linux_directory.s.path", `"/srv/link/stack"`, 1), ExpectError: regexp.MustCompile(`For\s+a\s+rootless\s+daemon`),
+				Config: strings.Replace(config, "kilatera_owl_directory.s.path", `"/srv/link/stack"`, 1), ExpectError: regexp.MustCompile(`For\s+a\s+rootless\s+daemon`),
 			},
 			{PreConfig: func() { on(t, "rm -r /srv/link /srv/real") }, Config: config},
 			{
@@ -289,7 +289,7 @@ runuser -u apps -- ln -sf /var/run/docker.sock /run/user/$u/docker.sock`)
 }
 
 func TestAccDockerRootlessStackHang(t *testing.T) {
-	config := hostedStack("kilatera_linux_docker_rootless.r.docker_host")
+	config := hostedStack("kilatera_owl_runtime.r.docker_host")
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
 		CheckDestroy:             expectOn(t, `ls /srv`, ""),
@@ -300,8 +300,8 @@ func TestAccDockerRootlessStackHang(t *testing.T) {
 				PreConfig:    func() { on(t, "pkill -STOP -u apps -x dockerd") },
 				RefreshState: true, ExpectNonEmptyPlan: true,
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestCheckResourceAttr("kilatera_linux_docker_rootless.r", "running", "false"),
-					resource.TestCheckResourceAttr("kilatera_linux_compose_stack.s", "running", "false")),
+					resource.TestCheckResourceAttr("kilatera_owl_runtime.r", "running", "false"),
+					resource.TestCheckResourceAttr("kilatera_owl_stack.s", "running", "false")),
 			},
 			{Config: config, Check: expectOn(t, rootlessDocker+"timeout 20 "+stackCount, "1")},
 		},
@@ -388,7 +388,7 @@ exit 1`)
 				Config: both, Check: resource.ComposeTestCheckFunc(installed,
 					expectOn(t, `getent passwd apps second | cut -d: -f5; test -f /var/lib/kilatera-docker-rootless && echo marked`, "kilatera-docker-rootless\nkilatera-docker-rootless\nmarked")),
 			},
-			{ResourceName: "kilatera_linux_docker_rootless.second", ImportState: true, ImportStateId: "second", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "user", ImportStateVerifyIgnore: []string{"purge_on_destroy"}},
+			{ResourceName: "kilatera_owl_runtime.second", ImportState: true, ImportStateId: "second", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "user", ImportStateVerifyIgnore: []string{"purge_on_destroy"}},
 			{
 				PreConfig: func() { on(t, `useradd -m heir; echo old > /home/heir/keep; userdel heir`) },
 				Config:    both + strings.Replace(rootless("heir", ""), `"r"`, `"heir"`, 1),

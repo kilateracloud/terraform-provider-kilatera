@@ -12,12 +12,16 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
-// released is the last version with the short names.
+// released is the last version with the old names.
 var released = map[string]resource.ExternalProvider{"kilatera": {Source: "kilateracloud/kilatera", VersionConstraint: "0.2.0"}}
+
+var oldNames = strings.NewReplacer("kilatera_owl_stack", "kilatera_compose_stack", "kilatera_owl_runtime", "kilatera_docker_rootless", "kilatera_owl_", "kilatera_")
+
+var oldName = regexp.MustCompile(`kilatera_(directory|file|password|certificate|compose_stack|docker_rootless)\b`)
 
 // underOldNames gives a configuration of today the names of version 0.2.0.
 func underOldNames(config string) string {
-	return strings.ReplaceAll(config, "kilatera_linux_", "kilatera_")
+	return oldNames.Replace(config)
 }
 
 // own makes Terraform see this build under the address of the released provider, as a user does.
@@ -26,12 +30,12 @@ func own(t *testing.T, config string) string {
 	return "terraform {\n  required_providers {\n    kilatera = { source = \"kilateracloud/kilatera\" }\n  }\n}\n" + config
 }
 
-var resourceLine = regexp.MustCompile(`(?m)^resource "kilatera_linux_(\w+)" "(\w+)"`)
+var resourceLine = regexp.MustCompile(`(?m)^resource "(\w+)" "(\w+)"`)
 
 func movedBlocks(config string) string {
 	var blocks strings.Builder
 	for _, found := range resourceLine.FindAllStringSubmatch(config, -1) {
-		fmt.Fprintf(&blocks, "moved {\n  from = kilatera_%[1]s.%[2]s\n  to   = kilatera_linux_%[1]s.%[2]s\n}\n", found[1], found[2])
+		fmt.Fprintf(&blocks, "moved {\n  from = %s.%s\n  to   = %s.%[2]s\n}\n", underOldNames(found[1]), found[2], found[1])
 	}
 	return blocks.String()
 }
@@ -70,7 +74,7 @@ func moveSteps(t *testing.T, config, lookAt string, count int) []resource.TestSt
 				if now := on(t, lookAt); now != before {
 					return fmt.Errorf("the server changed from %s to %s", before, now)
 				}
-				if old := strings.ReplaceAll(s.String(), "kilatera_linux_", ""); strings.Contains(old, "kilatera_") {
+				if oldName.MatchString(s.String()) {
 					return fmt.Errorf("the state still has the old names")
 				}
 				return nil
@@ -83,9 +87,9 @@ func moveSteps(t *testing.T, config, lookAt string, count int) []resource.TestSt
 
 func TestAccMove(t *testing.T) {
 	config := sshSudo(files("1", "it's $1\n") + stack("sleep 1000") + `
-resource "kilatera_linux_directory" "tls" { path = "/srv/tls" }
-resource "kilatera_linux_certificate" "c" {
-  path  = "${kilatera_linux_directory.tls.path}/web"
+resource "kilatera_owl_directory" "tls" { path = "/srv/tls" }
+resource "kilatera_owl_certificate" "c" {
+  path  = "${kilatera_owl_directory.tls.path}/web"
   names = ["web"]
 }
 `)
@@ -101,20 +105,20 @@ resource "kilatera_linux_certificate" "c" {
 }
 
 func TestAccMoveRefusesOthers(t *testing.T) {
-	config := sshRoot(`resource "kilatera_linux_file" "f" {
+	config := sshRoot(`resource "kilatera_owl_file" "f" {
   path    = "/srv/f"
   content = "text"
 }
 moved {
   from = kilatera_password.f
-  to   = kilatera_linux_file.f
+  to   = kilatera_owl_file.f
 }
 `)
 	resource.Test(t, resource.TestCase{
 		Steps: []resource.TestStep{
-			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_linux_password" "f" { path = "/srv/f" }`))},
+			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_password" "f" { path = "/srv/f" }`))},
 			{ProtoV6ProviderFactories: factories, Config: own(t, config), ExpectError: regexp.MustCompile(`Unable\s+to\s+Move\s+Resource\s+State`)},
-			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_linux_password" "f" { path = "/srv/f" }`))},
+			{ExternalProviders: released, Config: underOldNames(sshRoot(`resource "kilatera_owl_password" "f" { path = "/srv/f" }`))},
 		},
 	})
 }
