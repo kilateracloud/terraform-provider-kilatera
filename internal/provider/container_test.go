@@ -140,7 +140,7 @@ func TestAccContainerSettings(t *testing.T) {
 	on(t, "mkdir -p /srv/source")
 	config := sshSudo(fmt.Sprintf(allSettings, os.Getenv("KILATERA_TEST_IMAGE")))
 	check := func(*terraform.State) error {
-		got := on(t, `docker inspect -f '{{.HostConfig.SecurityOpt}} {{json .HostConfig.LogConfig.Config}} {{.HostConfig.RestartPolicy.Name}}:{{.HostConfig.RestartPolicy.MaximumRetryCount}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{len .Mounts}} {{json .Config.Cmd}}' all; cat /srv/web/conf.d/a.conf; stat -c '%u:%g %a' /srv/web/conf.d /srv/web/conf.d/a.conf; docker exec client nslookup two | grep -c Name`)
+		got := on(t, `docker inspect -f '{{.HostConfig.SecurityOpt}} {{json .HostConfig.LogConfig.Config}} {{.HostConfig.RestartPolicy.Name}}:{{.HostConfig.RestartPolicy.MaximumRetryCount}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{len .Mounts}} {{json .Config.Cmd}}' all; cat /srv/web/conf.d/a.conf; stat -c '%u:%g %a' /srv/web/conf.d /srv/web/conf.d/a.conf; docker exec client nslookup two. | grep -c Name`)
 		want := `[no-new-privileges] {"max-file":"3","max-size":"10m"} on-failure:3 67108864 500000000 50 4 ["nginx","-g","daemon off; master_process on;"]
 # it's $1 "x"
 
@@ -419,7 +419,7 @@ func TestAccContainerStartFirst(t *testing.T) {
 			PreConfig: func() {
 				stop = startRequests(t)
 				addresses = inBackground(t, `for _ in $(seq 100); do docker ps --format '{{.Names}}' | grep -qx web.kilatera-new && break; sleep 0.2; done; sleep 2
-docker ps --format '{{.Names}}' | grep -cx web.kilatera-new; docker exec client nslookup www | grep -c '^Address: '`)
+docker ps --format '{{.Names}}' | grep -cx web.kilatera-new; docker exec client nslookup www. | grep -c '^Address: '`)
 			},
 			Config: sshRoot(web("two", beside+hangs)), ExpectError: regexp.MustCompile(`not\s+healthy`),
 		},

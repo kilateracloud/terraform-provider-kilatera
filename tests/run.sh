@@ -51,7 +51,7 @@ FROM docker:29-dind
 RUN apk add -q --no-cache openssh-server sudo && ssh-keygen -A && adduser -D ops && passwd -u ops > /dev/null 2>&1; \
   echo 'ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ops; mkdir -p -m 0700 /root/.ssh /home/ops/.ssh; chown ops /home/ops/.ssh
 D
-  docker run -d --name "${name}" --privileged -p 127.0.0.1::22 "${name}:local" > /dev/null
+  docker run -d --name "${name}" --privileged --dns-search ci.invalid -p 127.0.0.1::22 "${name}:local" > /dev/null
   on 'cat > /root/.ssh/authorized_keys; cp /root/.ssh/authorized_keys /home/ops/.ssh/; chown ops /home/ops/.ssh/authorized_keys; /usr/sbin/sshd' < "${dir}/key.pub"
 fi
 port="$(docker port "${name}" 22 | head -1 | sed 's/.*://')"
