@@ -35,7 +35,7 @@ func loadImage(t *testing.T, daemon string) {
 	}
 }
 
-// It runs before TestAccDockerRootless, because it needs a server without Docker.
+// It runs before the other tests in this file, because it needs a server without Docker.
 func TestAccDockerRootlessRefuses(t *testing.T) {
 	for _, c := range []struct{ name, before, user, reason, after string }{
 		{"containerd of Ubuntu", `mkdir -p /tmp/c/DEBIAN; printf 'Package: containerd\nVersion: 1\nArchitecture: all\nMaintainer: test\nDescription: test\n' > /tmp/c/DEBIAN/control
@@ -192,6 +192,13 @@ const stackCount = `docker ps -q --filter label=com.docker.compose.project=stack
 
 func hostedStack(host string) string {
 	return direct(rootless("apps", "") + strings.Replace(stack("sleep 1000"), "wait_seconds", "docker_host  = "+host+"\n  wait_seconds", 1))
+}
+
+func TestAccDockerRootlessMove(t *testing.T) {
+	config := direct(rootless("moving", `memory_max = "1G"`))
+	resource.Test(t, resource.TestCase{
+		Steps: moveSteps(t, config, `id moving; cd /etc/systemd/system/user-$(id -u moving).slice.d; stat -c '%n %Y %i' *; cat *; pgrep -u moving -x dockerd`, 1),
+	})
 }
 
 func TestAccDockerRootlessStack(t *testing.T) {

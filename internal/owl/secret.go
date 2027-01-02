@@ -3,6 +3,7 @@ package owl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -13,8 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/terraform"
 )
 
 type secretResource struct{ client }
@@ -41,7 +41,7 @@ func (r *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"mode":  modeAttribute("0400"),
 			"value": schema.StringAttribute{
 				Optional: true, Sensitive: true, WriteOnly: true,
-				Validators:  []validator.String{utils.NotEmpty{}},
+				Validators:  []validator.String{terraform.NotEmpty{}},
 				Description: "The secret, in place of a generated one. It replaces what the file has. Take it from an ephemeral variable: Terraform writes other variables, and text in the configuration, into a saved plan. Each plan sends it to the server over SSH, to see whether the file still has it. Without it again, the file keeps the last secret.",
 			},
 			"rotation": schema.StringAttribute{Optional: true, Description: "Any text, such as a date. Another text generates a new secret, and so does adding or removing it, also after an import. It does nothing with value."},
@@ -70,7 +70,7 @@ func (r *secretResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 		var file types.String
 		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("path"), &file)...)
 		// Every user of the server can see the arguments of a program, so the secret goes through the standard input.
-		out, err := r.remote.Run(ctx, value.ValueString(), ssh.IsOpened+`[ -f "$1" ] || exit 0
+		out, err := r.run(ctx, value.ValueString(), isOpened+`[ -f "$1" ] || exit 0
 exec 3< "$1"
 if is_opened 3 "$1" && cmp -s - /proc/self/fd/3; then echo same; fi`, file.ValueString())
 		if err != nil {
@@ -87,11 +87,11 @@ if is_opened 3 "$1" && cmp -s - /proc/self/fd/3; then echo same; fi`, file.Value
 func (r *secretResource) apply(ctx context.Context, m *secretModel, value types.String, renew bool, diags *diag.Diagnostics) {
 	what, stdin := "keep", ""
 	if !value.IsNull() {
-		what, stdin = "given", ssh.Sized(value.ValueString())
+		what, stdin = "given", sized(value.ValueString())
 	} else if renew {
 		what = "renew"
 	}
-	version, err := r.remote.Run(ctx, stdin, ssh.OpenNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
+	version, err := r.run(ctx, stdin, openNew+`[ ! -d "$1" ] || { echo "$1 is a folder" >&2; exit 1; }
 if [ "$4" = given ]; then
   open_new "$1"
   receive
@@ -112,12 +112,16 @@ fi
 chown "$2" /proc/self/fd/3
 chmod "$3" /proc/self/fd/3
 [ -z "${new:-}" ] || mv -fT "$new" "$name"
-`+ssh.PrintVersion+` /proc/self/fd/3`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), what)
+`+printVersion+` /proc/self/fd/3`, m.Path.ValueString(), m.Owner.ValueString(), m.Mode.ValueString(), what)
+	f := strings.Fields(version)
+	if err == nil && len(f) != 1 {
+		err = fmt.Errorf("unexpected answer: %q", version)
+	}
 	if err != nil {
 		diags.AddError("Could not write the secret "+m.Path.ValueString(), err.Error())
 		return
 	}
-	m.Version = types.StringValue(strings.TrimSpace(version))
+	m.Version = types.StringValue(f[0])
 }
 
 func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -153,8 +157,8 @@ func (r *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	info, err := r.remote.Stat(ctx, m.Path.ValueString())
-	if errors.Is(err, ssh.ErrMissing) {
+	info, err := r.stat(ctx, m.Path.ValueString())
+	if errors.Is(err, errMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -175,7 +179,7 @@ func (r *secretResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := r.remote.Run(ctx, "", ssh.RemoveFile, m.Path.ValueString()); err != nil {
+	if _, err := r.run(ctx, "", removeFile, m.Path.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Could not remove "+m.Path.ValueString(), err.Error())
 	}
 }

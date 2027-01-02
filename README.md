@@ -153,10 +153,10 @@ terraform-provider-kilatera/
 ├── docs/                 # written by make docs, never by hand
 ├── examples/             # examples that go into docs/
 ├── internal/
-│   ├── adapter/ssh/      # how the provider talks to a server: the connection, and safe writing of files
-│   ├── owl/              # the resources kilatera_owl_*: a file for each, its tests, and scripts for the server
+│   ├── adapter/          # the outside: ssh/ runs scripts on a server, terraform/ checks the settings
+│   ├── owl/              # the resources kilatera_owl_*: a file for each, its tests, and server.go with what they need from a server
 │   ├── provider/         # the settings of the provider, and its list of resources
-│   └── utils/            # checks of settings that any resource can use
+│   └── utils/            # pure functions
 ├── templates/            # pages of docs/, with the group of each resource
 ├── tests/                # starts a server in a container and tests on it, and installs the packages
 └── main.go

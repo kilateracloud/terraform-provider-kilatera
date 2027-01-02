@@ -21,8 +21,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/terraform"
 )
 
 //go:embed scripts/runtime.sh
@@ -57,7 +56,7 @@ func limitAttribute(description string) schema.StringAttribute {
 		Optional: true, Computed: true,
 		Default:     stringdefault.StaticString("infinity"),
 		Description: description + " Default infinity.",
-		Validators:  []validator.String{utils.Matches(`^(infinity|[1-9][0-9]*[KMGT]?)$`, "a size such as 512M or 2G, or infinity")},
+		Validators:  []validator.String{terraform.Matches(`^(infinity|[1-9][0-9]*[KMGT]?)$`, "a size such as 512M or 2G, or infinity")},
 	}
 }
 
@@ -68,7 +67,7 @@ func (r *runtimeResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"user": schema.StringAttribute{
 				Required:      true,
 				Description:   "User that runs the daemon. Made when it does not exist, without a password or a login shell. One with rights as strong as root, such as sudo or the group docker, is refused.",
-				Validators:    []validator.String{utils.Matches(`^[a-z_][a-z0-9_-]{0,31}$`, "a Linux user name")},
+				Validators:    []validator.String{terraform.Matches(`^[a-z_][a-z0-9_-]{0,31}$`, "a Linux user name")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"memory_max":      limitAttribute("Memory for the daemon and all its containers together, such as 2G."),
@@ -125,7 +124,7 @@ func (r *runtimeResource) apply(ctx context.Context, m *runtimeModel, diags *dia
 	ctx, cancel := context.WithTimeout(ctx, runtimeTimeout)
 	defer cancel()
 	user := m.User.ValueString()
-	_, err := r.remote.Run(ctx, "", runtimeScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
+	_, err := r.run(ctx, "", runtimeScript, user, m.MemoryMax.ValueString(), m.MemorySwapMax.ValueString(), strconv.FormatBool(m.DisableRootful.ValueBool()), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
 	if err == nil {
 		err = r.read(ctx, m)
 	}
@@ -136,7 +135,7 @@ func (r *runtimeResource) apply(ctx context.Context, m *runtimeModel, diags *dia
 
 // read fills in what is on the server.
 func (r *runtimeResource) read(ctx context.Context, m *runtimeModel) error {
-	out, err := r.remote.Run(ctx, "", `[ "$(id -u)" = 0 ] || { echo "This needs root: log in as root, or set sudo = true in the provider." >&2; exit 1; }
+	out, err := r.run(ctx, "", `[ "$(id -u)" = 0 ] || { echo "This needs root: log in as root, or set sudo = true in the provider." >&2; exit 1; }
 uid=$(id -u "$1" 2> /dev/null) || exit 44
 home=$(getent passwd "$1" | cut -d: -f6)
 running=false
@@ -202,7 +201,7 @@ func (r *runtimeResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 	err := r.read(ctx, &m)
-	if errors.Is(err, ssh.ErrMissing) {
+	if errors.Is(err, errMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -221,7 +220,7 @@ func (r *runtimeResource) Delete(ctx context.Context, req resource.DeleteRequest
 	}
 	ctx, cancel := context.WithTimeout(ctx, runtimeTimeout)
 	defer cancel()
-	_, err := r.remote.Run(ctx, "", runtimeDestroyScript, m.User.ValueString(), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
+	_, err := r.run(ctx, "", runtimeDestroyScript, m.User.ValueString(), strconv.FormatBool(m.PurgeOnDestroy.ValueBool()))
 	if err != nil {
 		resp.Diagnostics.AddError("Could not remove rootless Docker of "+m.User.ValueString(), err.Error())
 	}

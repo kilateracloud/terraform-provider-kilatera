@@ -1,5 +1,5 @@
-// Package utils has the checks of settings that any resource can use.
-package utils
+// Package terraform has the checks of settings, in the form that the Terraform framework wants.
+package terraform
 
 import (
 	"context"

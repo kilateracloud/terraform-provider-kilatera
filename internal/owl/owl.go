@@ -8,8 +8,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
-
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 func Resources() []func() resource.Resource {
@@ -29,7 +27,7 @@ func DataSources() []func() datasource.DataSource {
 }
 
 // client holds the connection; every resource embeds it.
-type client struct{ remote *ssh.Server }
+type client struct{ remote server }
 
 func (c *client) connect(data any, diags *diag.Diagnostics) {
 	if data == nil {
@@ -39,7 +37,7 @@ func (c *client) connect(data any, diags *diag.Diagnostics) {
 		diags.Append(missing)
 		return
 	}
-	r, ok := data.(*ssh.Server)
+	r, ok := data.(server)
 	if !ok {
 		diags.AddError("Unexpected provider data", fmt.Sprintf("%T", data))
 		return

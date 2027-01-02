@@ -31,8 +31,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/terraform"
 )
 
 //go:embed scripts/container.sh
@@ -113,7 +112,7 @@ func (r *containerResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		return schema.ListAttribute{Optional: true, ElementType: types.StringType, Description: description}
 	}
 	seconds := func(byDefault, least int64, description string) schema.Int64Attribute {
-		return schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(byDefault), Validators: []validator.Int64{utils.AtLeast(least)}, Description: fmt.Sprintf("%s Default %d.", description, byDefault)}
+		return schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(byDefault), Validators: []validator.Int64{terraform.AtLeast(least)}, Description: fmt.Sprintf("%s Default %d.", description, byDefault)}
 	}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: `A container on the Docker daemon of the login, without Docker Compose. Its settings are only in Terraform: no file on the server has them.
@@ -143,12 +142,12 @@ The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ub
 		Attributes: map[string]schema.Attribute{
 			"name": schema.StringAttribute{
 				Required: true, Description: "Name of the container. Other containers on its networks reach it under this name. Another name replaces it.",
-				Validators:    []validator.String{utils.Matches(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$`, "2 to 63 letters, digits, hyphens, dots or underscores, starting with a letter or digit")},
+				Validators:    []validator.String{terraform.Matches(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,62}$`, "2 to 63 letters, digits, hyphens, dots or underscores, starting with a letter or digit")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"image": schema.StringAttribute{
 				Required: true, Description: "Image with its tag, and best with its digest. It is downloaded only when the server does not have it, so a tag that moves changes nothing.",
-				Validators: []validator.String{utils.Matches(`^[a-zA-Z0-9][a-zA-Z0-9./:@_-]*$`, "an image, such as nginx:1.30-alpine")},
+				Validators: []validator.String{terraform.Matches(`^[a-zA-Z0-9][a-zA-Z0-9./:@_-]*$`, "an image, such as nginx:1.30-alpine")},
 			},
 			"command": words("Command and its words. Default is the one of the image."),
 			"networks": schema.MapNestedAttribute{
@@ -185,13 +184,13 @@ The server needs the ` + "`flock`" + ` and ` + "`base64`" + ` programs, which Ub
 			},
 			"restart": schema.StringAttribute{
 				Optional: true, Computed: true, Default: stringdefault.StaticString(containerRestart), Description: "When Docker starts it again: no, always, unless-stopped, on-failure or on-failure:<count>. Default unless-stopped.",
-				Validators: []validator.String{utils.Matches(`^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$`, "a restart policy: no, always, unless-stopped, on-failure or on-failure:<count>")},
+				Validators: []validator.String{terraform.Matches(`^(no|always|unless-stopped|on-failure(:[1-9][0-9]*)?)$`, "a restart policy: no, always, unless-stopped, on-failure or on-failure:<count>")},
 			},
 			"read_only":  schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Whether the container cannot write outside its mounts. Default false."},
 			"cap_drop":   schema.SetAttribute{Optional: true, ElementType: types.StringType, Description: "Linux capabilities that the container does not get, such as NET_RAW or ALL."},
-			"memory_mb":  schema.Int64Attribute{Optional: true, Validators: []validator.Int64{utils.AtLeast(6)}, Description: "Memory limit in MB. The container gets no swap on top."},
-			"cpus":       schema.Float64Attribute{Optional: true, Validators: []validator.Float64{utils.AtLeast(0.01)}, Description: "How many processors it may use, such as 0.5."},
-			"pids_limit": schema.Int64Attribute{Optional: true, Validators: []validator.Int64{utils.AtLeast(1)}, Description: "How many processes and threads it may have."},
+			"memory_mb":  schema.Int64Attribute{Optional: true, Validators: []validator.Int64{terraform.AtLeast(6)}, Description: "Memory limit in MB. The container gets no swap on top."},
+			"cpus":       schema.Float64Attribute{Optional: true, Validators: []validator.Float64{terraform.AtLeast(0.01)}, Description: "How many processors it may use, such as 0.5."},
+			"pids_limit": schema.Int64Attribute{Optional: true, Validators: []validator.Int64{terraform.AtLeast(1)}, Description: "How many processes and threads it may have."},
 			"start_first": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(false),
 				MarkdownDescription: "Whether a replacement starts next to the old container, so that requests always have an answer. Default false: the old one stops first. **Never use it for a program that writes to a folder, such as a database**, because two containers then write at the same time. The new one gets its names on the networks when it is healthy. For that it leaves and joins each network once, so connections that it opened before break. Before the old one stops, it refuses new connections and ends the open ones. Its address can still be in an answer of the DNS then, so a client must try the next address when one refuses. Most clients do. This needs the `nsenter` and `iptables` programs on the server. Without them, a connection can break at that moment.",
@@ -306,7 +305,7 @@ func (m containerModel) replaces(ctx context.Context, state containerModel) bool
 
 func (r *containerResource) warnOfLosses(ctx context.Context, name string, diags *diag.Diagnostics) {
 	live, err := r.live(ctx, name, nil)
-	if errors.Is(err, ssh.ErrMissing) {
+	if errors.Is(err, errMissing) {
 		return
 	}
 	if err != nil {
@@ -532,8 +531,8 @@ func (l *liveContainer) works() bool {
 	return l.container.State.Status == "running" && (health == nil || health.Status != "unhealthy")
 }
 
-func (r *containerResource) run(ctx context.Context, stdin, action, name string, args ...string) (string, error) {
-	return r.remote.Run(ctx, stdin, containerScript, append([]string{action, name}, args...)...)
+func (r *containerResource) act(ctx context.Context, stdin, action, name string, args ...string) (string, error) {
+	return r.run(ctx, stdin, containerScript, append([]string{action, name}, args...)...)
 }
 
 func encode(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
@@ -550,7 +549,7 @@ func folderLines(folders []configFolder) string {
 }
 
 func (r *containerResource) live(ctx context.Context, name string, folders []configFolder) (*liveContainer, error) {
-	out, err := r.run(ctx, folderLines(folders), "read", name)
+	out, err := r.act(ctx, folderLines(folders), "read", name)
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +656,7 @@ func (r *containerResource) prepare(ctx context.Context, name, token string, wan
 	if len(check) > 0 {
 		args = append(args, want.checkArguments(check, staged)...)
 	}
-	_, err := r.run(ctx, in.String(), "prepare", name, args...)
+	_, err := r.act(ctx, in.String(), "prepare", name, args...)
 	return err
 }
 
@@ -680,7 +679,7 @@ func (r *containerResource) apply(ctx context.Context, plan containerModel, befo
 
 	read := func() (*liveContainer, error) {
 		live, err := r.live(ctx, name, folders)
-		if errors.Is(err, ssh.ErrMissing) {
+		if errors.Is(err, errMissing) {
 			return nil, nil
 		}
 		if err == nil && before == nil && !live.unclaimed && !live.unfinished {
@@ -691,7 +690,7 @@ func (r *containerResource) apply(ctx context.Context, plan containerModel, befo
 	if _, err := read(); err != nil {
 		return err
 	}
-	if _, err := r.run(ctx, "", "recover", name, reload...); err != nil {
+	if _, err := r.act(ctx, "", "recover", name, reload...); err != nil {
 		return err
 	}
 	live, err := read()
@@ -730,10 +729,10 @@ func (r *containerResource) apply(ctx context.Context, plan containerModel, befo
 		}
 		join, joinAgain := want.joins(name, way != "beside")
 		args := append([]string{token, id, way, strconv.FormatInt(wait, 10), want.healthcheck.shell(), join, joinAgain}, want.createArguments(name, way != "beside")...)
-		_, err = r.run(ctx, "", "replace", name, args...)
+		_, err = r.act(ctx, "", "replace", name, args...)
 	} else {
 		args := append(append([]string{token, id, strconv.Itoa(len(check))}, check...), reload...)
-		_, err = r.run(ctx, "", "reload", name, args...)
+		_, err = r.act(ctx, "", "reload", name, args...)
 	}
 	if err != nil {
 		return err
@@ -749,7 +748,7 @@ func (r *containerResource) forget(ctx context.Context, name string, folders, be
 	if len(gone) == 0 {
 		return nil
 	}
-	if _, err := r.run(ctx, folderLines(gone), "remove", name, "folders"); err != nil {
+	if _, err := r.act(ctx, folderLines(gone), "remove", name, "folders"); err != nil {
 		diags.AddWarning("Left files of "+name+" on the server", "The container works. Its old folder "+gone[0].directory+" could not be removed: "+err.Error())
 	}
 	return nil
@@ -768,7 +767,7 @@ func (r *containerResource) Create(ctx context.Context, req resource.CreateReque
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 	// Until now, a create that lost its connection could take this container over.
-	if _, err := r.run(ctx, "", "claim", name); err != nil {
+	if _, err := r.act(ctx, "", "claim", name); err != nil {
 		resp.Diagnostics.AddWarning("Left a mark of the container "+name+" on the server", "The container works. /var/lib/kilatera/containers/"+name+"/unclaimed could not be removed: "+err.Error())
 	}
 }
@@ -795,7 +794,7 @@ func (r *containerResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 	live, err := r.live(ctx, m.Name.ValueString(), m.folders(ctx, &resp.Diagnostics))
-	if errors.Is(err, ssh.ErrMissing) {
+	if errors.Is(err, errMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -814,7 +813,7 @@ func (r *containerResource) Delete(ctx context.Context, req resource.DeleteReque
 		return
 	}
 	folders := m.folders(ctx, &resp.Diagnostics)
-	if _, err := r.run(ctx, folderLines(folders), "remove", m.Name.ValueString(), "all"); err != nil {
+	if _, err := r.act(ctx, folderLines(folders), "remove", m.Name.ValueString(), "all"); err != nil {
 		resp.Diagnostics.AddError("Could not remove the container "+m.Name.ValueString(), err.Error())
 	}
 }

@@ -9,8 +9,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 type fileResource struct{ client }
@@ -39,7 +37,7 @@ func (r *fileResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 }
 
 func (r *fileResource) apply(ctx context.Context, m fileModel, diags *diag.Diagnostics) {
-	err := r.remote.WriteFile(ctx, m.Path.ValueString(), m.Content.ValueString(), m.Owner.ValueString(), m.Mode.ValueString())
+	err := r.writeFile(ctx, m.Path.ValueString(), m.Content.ValueString(), m.Owner.ValueString(), m.Mode.ValueString())
 	if err != nil {
 		diags.AddError("Could not write "+m.Path.ValueString(), err.Error())
 	}
@@ -75,8 +73,8 @@ func (r *fileResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	info, err := r.remote.Stat(ctx, m.Path.ValueString())
-	if errors.Is(err, ssh.ErrMissing) {
+	info, err := r.stat(ctx, m.Path.ValueString())
+	if errors.Is(err, errMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -86,7 +84,7 @@ func (r *fileResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	}
 	if err == nil {
 		// Behind a link counts as empty, so no other file ends up in the state.
-		content, err = r.remote.Run(ctx, "", `exec 3< "$1"
+		content, err = r.run(ctx, "", `exec 3< "$1"
 [ "$(readlink /proc/self/fd/3)" != "$1" ] || cat <&3`, m.Path.ValueString())
 	}
 	if err != nil {
@@ -103,7 +101,7 @@ func (r *fileResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if _, err := r.remote.Run(ctx, "", ssh.RemoveFile, m.Path.ValueString()); err != nil {
+	if _, err := r.run(ctx, "", removeFile, m.Path.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Could not remove "+m.Path.ValueString(), err.Error())
 	}
 }

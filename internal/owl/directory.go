@@ -9,8 +9,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
 )
 
 type directoryResource struct{ client }
@@ -37,7 +35,7 @@ func (r *directoryResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 }
 
 func (r *directoryResource) apply(ctx context.Context, m directoryModel, diags *diag.Diagnostics) {
-	_, err := r.remote.Run(ctx, "", ssh.InParent+`there=$1
+	_, err := r.run(ctx, "", inParent+`there=$1
 while [ ! -d "$there" ]; do there=$(dirname "$there"); done
 cd "$there"
 [ "$(pwd -P)" = "$there" ] || refuse_link "$1"
@@ -82,8 +80,8 @@ func (r *directoryResource) Read(ctx context.Context, req resource.ReadRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	info, err := r.remote.Stat(ctx, m.Path.ValueString())
-	if errors.Is(err, ssh.ErrMissing) {
+	info, err := r.stat(ctx, m.Path.ValueString())
+	if errors.Is(err, errMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -104,7 +102,7 @@ func (r *directoryResource) Delete(ctx context.Context, req resource.DeleteReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	out, err := r.remote.Run(ctx, "", ssh.InParent+`[ -d "$1" ] || exit 0
+	out, err := r.run(ctx, "", inParent+`[ -d "$1" ] || exit 0
 enter_parent "$1"
 if [ -n "$(ls -A "$name")" ]; then echo kept; else rmdir "$name"; fi`, m.Path.ValueString())
 	if err != nil {

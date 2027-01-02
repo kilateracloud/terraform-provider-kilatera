@@ -12,8 +12,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/terraform"
 	"github.com/kilateracloud/terraform-provider-kilatera/internal/owl"
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
 )
 
 type kilateraProvider struct{ version string }
@@ -39,7 +39,7 @@ func (p *kilateraProvider) Schema(_ context.Context, _ provider.SchemaRequest, r
 			"host": schema.StringAttribute{
 				Optional:    true,
 				Description: "Server as the ssh command knows it: a Host alias of ~/.ssh/config, or user@address.",
-				Validators:  []validator.String{utils.Matches(`^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$`, "a host alias or user@address")},
+				Validators:  []validator.String{terraform.Matches(`^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$`, "a host alias or user@address")},
 			},
 			"sudo": schema.BoolAttribute{
 				Optional:    true,

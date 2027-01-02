@@ -16,8 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/ssh"
-	"github.com/kilateracloud/terraform-provider-kilatera/internal/utils"
+	"github.com/kilateracloud/terraform-provider-kilatera/internal/adapter/terraform"
 )
 
 // The user of a rootless daemon can replace its socket, so root never talks to it directly.
@@ -74,7 +73,7 @@ func (r *stackResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"docker_host": schema.StringAttribute{
 				Optional:      true,
 				Description:   "Socket of the daemon on the server, such as the docker_host of kilatera_owl_runtime. Another one replaces the stack, and volumes stay behind. For a socket in /run/user, docker runs as that user: the folder and those above it must belong to root, without a symbolic link in the path, and registry logins and an env_file are those the user can read. Default is the daemon that the docker command of the login uses.",
-				Validators:    []validator.String{utils.Matches(`^unix://(/[A-Za-z0-9_.-]+)+$`, "a socket, such as unix:///run/user/1000/docker.sock")},
+				Validators:    []validator.String{terraform.Matches(`^unix://(/[A-Za-z0-9_.-]+)+$`, "a socket, such as unix:///run/user/1000/docker.sock")},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"wait_seconds": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(300), Description: "How long to wait until every container is running and healthy. Default 300."},
@@ -102,7 +101,7 @@ func (r *stackResource) apply(ctx context.Context, m stackModel, diags *diag.Dia
 	// The pull comes on top of the wait.
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+20*time.Minute)
 	defer cancel()
-	_, err := r.remote.Run(ctx, ssh.Sized(m.Content.ValueString()), onDaemon+ssh.Receive+`cd "$1"
+	_, err := r.run(ctx, sized(m.Content.ValueString()), onDaemon+receive+`cd "$1"
 if [ -n "$uid" ] && ! only_root_can_write "$1"; then
   echo "For a rootless daemon, $1 and the folders above it must belong to root, without write access for others or a symbolic link in the path." >&2
   exit 1
@@ -127,7 +126,7 @@ on_daemon "$4" docker compose --progress quiet up --detach --remove-orphans --qu
 func (r *stackResource) read(ctx context.Context, m *stackModel) error {
 	dir := m.Directory.ValueString()
 	// What another user may have put there counts as empty, so the plan replaces it.
-	content, err := r.remote.Run(ctx, "", onDaemon+`[ -e "$1/compose.yml" ] || [ -h "$1/compose.yml" ] || exit 44
+	content, err := r.run(ctx, "", onDaemon+`[ -e "$1/compose.yml" ] || [ -h "$1/compose.yml" ] || exit 44
 cd "$1"
 if [ -n "$uid" ] && { [ -h compose.yml ] || ! only_root_can_write "$1"; }; then exit; fi
 cat compose.yml`, dir, m.DockerHost.ValueString())
@@ -139,7 +138,7 @@ cat compose.yml`, dir, m.DockerHost.ValueString())
 		return nil
 	}
 	// Without its daemon nothing runs, and the resource that makes the daemon has to get its turn.
-	bad, err := r.remote.Run(ctx, "", onDaemon+`cd "$1"
+	bad, err := r.run(ctx, "", onDaemon+`cd "$1"
 if [ -n "$2" ] && ! on_daemon 20 docker info > /dev/null 2>&1; then echo daemon; exit; fi
 services=$(on_daemon 60 docker compose config --services)
 states=$(on_daemon 60 docker compose ps --all --format '{{.Service}} {{.State}}/{{.Health}}')
@@ -162,7 +161,7 @@ func (r *stackResource) save(ctx context.Context, m *stackModel, diags *diag.Dia
 		return true
 	}
 	err := r.read(ctx, m)
-	if errors.Is(err, ssh.ErrMissing) {
+	if errors.Is(err, errMissing) {
 		return false
 	}
 	m.Running = types.BoolValue(err == nil && m.Running.ValueBool())
@@ -198,7 +197,7 @@ func (r *stackResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 	err := r.read(ctx, &m)
-	if errors.Is(err, ssh.ErrMissing) {
+	if errors.Is(err, errMissing) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -215,7 +214,7 @@ func (r *stackResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	_, err := r.remote.Run(ctx, "", onDaemon+`[ -f "$1/compose.yml" ] || exit 0
+	_, err := r.run(ctx, "", onDaemon+`[ -f "$1/compose.yml" ] || exit 0
 cd "$1"
 if ! user_is_gone; then on_daemon 600 docker compose --progress quiet down --remove-orphans; fi
 rm -f compose.yml`, m.Directory.ValueString(), m.DockerHost.ValueString())

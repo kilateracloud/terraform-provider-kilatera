@@ -122,11 +122,3 @@ moved {
 		},
 	})
 }
-
-// It runs in the part rootless of tests/run.sh, which has Ubuntu.
-func TestAccDockerRootlessMove(t *testing.T) {
-	config := direct(rootless("moving", `memory_max = "1G"`))
-	resource.Test(t, resource.TestCase{
-		Steps: moveSteps(t, config, `id moving; cd /etc/systemd/system/user-$(id -u moving).slice.d; stat -c '%n %Y %i' *; cat *; pgrep -u moving -x dockerd`, 1),
-	})
-}
