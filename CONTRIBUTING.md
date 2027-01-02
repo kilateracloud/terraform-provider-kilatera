@@ -58,7 +58,7 @@ After two failed attempts at the same problem, it stops and explains what it tri
 - `make scan` and the pre-commit hook refuse a file that can hide a problem from them, such as `.gitleaksignore`, `.shellcheckrc` or `.gitattributes`.
 - `make semgrep` needs Docker. CI runs it on each pull request.
 - If Semgrep is wrong, put `nosemgrep: <rule> -- <reason>` in a comment on that line.
-- To run one part, use `make test-<part>`: `provider`, `container`, `rootless`, `rootless-purge`, `rootless-stack` or `rootless-stack-hang`.
+- To run one part, use `make test-<part>`: `provider`, `container`, `rootless`, `rootless-purge`, `rootless-stack` or `rootless-stack-hang`. CI runs `container` as two halves, `container-1` and `container-2`.
 - The rootless parts use Ubuntu 26.04. After a merge and before a release, CI also runs them on 24.04. To do that yourself, use `UBUNTU=24.04 make test-rootless`.
 
 Branch names, in lowercase with hyphens ([Conventional Branch](https://conventionalbranch.org/#branch-naming-prefixes)):

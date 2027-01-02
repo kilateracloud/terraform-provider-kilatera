@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: [UBUNTU=24.04|26.04] run.sh provider|container|rootless|rootless-purge|rootless-stack|rootless-stack-hang. Runs the tests on a server in a container, over a real SSH connection. UBUNTU is for the rootless parts.
+# Usage: [UBUNTU=24.04|26.04] run.sh provider|container|container-1|container-2|rootless|rootless-purge|rootless-stack|rootless-stack-hang. Runs the tests on a server in a container, over a real SSH connection. container-1 and container-2 are the two halves of container, which CI runs at the same time. UBUNTU is for the rootless parts.
 # shellcheck disable=SC2016
 set -euo pipefail
 part="${1:-}"
 ubuntu="${UBUNTU:-26.04}"
 case "${part}" in
-  provider | container | rootless | rootless-purge | rootless-stack | rootless-stack-hang) ;;
+  provider | container | container-[12] | rootless | rootless-purge | rootless-stack | rootless-stack-hang) ;;
   *) sed -n 2p "$0" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
@@ -102,7 +102,13 @@ if [ "${part}" = provider ]; then
   exit
 fi
 
-echo "== container"
+echo "== ${part}"
+tests="${TESTS:-Container}"
+if [[ "${part}" = container-* ]]; then
+  # Takes every second test from the list, so a new test is always in one of the halves.
+  list="$(go test -list Container ./internal/owl)"
+  tests="^($(grep '^Test' <<< "${list}" | awk -v half="${part#container-}" 'NR % 2 == half % 2' | paste -sd '|' -))\$"
+fi
 image="${nginx}"
 load_image "${image}"
-acceptance -run "${TESTS:-Container}"
+acceptance -run "${tests}"
